@@ -7,8 +7,10 @@ alongside signed self-update hardening and compatibility aliases for existing
 
 ## Changes
 
+- Athena now appears on release pages, app icons, browser tabs and social cards.
+
 - Adopted Pickforge Studio Brand v3 (frameless `#0A0A0B` monograph plates with
-  outlined typography, 1-bit Bayer 4×4 Athena bust and scales marks, and
+  outlined typography, 1-bit Bayer 4×4 Athena bust and portrait seals, and
   canonical studio colophon footer) and renamed the product to **Pickforge
   Talanton** (`pickforge-talanton` / `pickforge-talanton-core`, primary binary
   `talanton`, SARIF rule IDs `talanton/<metric>`).
