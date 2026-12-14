@@ -1,4 +1,7 @@
 //! Set up local hooks without invoking an agent or a package manager.
+mod receipt;
+pub(crate) use receipt::removals;
+
 use std::{
     env, fs,
     io::{self, IsTerminal, Read, Write},
@@ -9,7 +12,6 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 #[derive(Args)]
@@ -243,6 +245,14 @@ fn upgrade_codex(entries: &mut [Value]) {
     }
 }
 
+fn event_name<'a>(agent: Agent, event: &'a str, hooks: &Value) -> &'a str {
+    match (agent, event) {
+        (Agent::Grok, "post_tool_use") if hooks.get("PostToolUse").is_some() => "PostToolUse",
+        (Agent::Grok, "stop") if hooks.get("Stop").is_some() => "Stop",
+        _ => event,
+    }
+}
+
 fn merge(agent: Agent, original: Option<&str>) -> Result<Option<String>> {
     let mut config = json_config(original)?;
     let before = config.clone();
@@ -255,11 +265,7 @@ fn merge(agent: Agent, original: Option<&str>) -> Result<Option<String>> {
     }
     for (event, matcher) in events(agent) {
         let hooks = &mut config["hooks"];
-        let event = match (agent, event) {
-            (Agent::Grok, "post_tool_use") if hooks.get("PostToolUse").is_some() => "PostToolUse",
-            (Agent::Grok, "stop") if hooks.get("Stop").is_some() => "Stop",
-            _ => event,
-        };
+        let event = event_name(agent, event, hooks);
         if hooks.get(event).is_none() {
             hooks[event] = json!([]);
         }
@@ -281,10 +287,7 @@ fn merge(agent: Agent, original: Option<&str>) -> Result<Option<String>> {
 }
 
 fn plugin_header(body: &str) -> String {
-    let hash: String = Sha256::digest(body)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash = crate::native::hash(body.as_bytes());
     format!("// Talanton setup SHA-256: {hash}")
 }
 
@@ -311,14 +314,14 @@ fn plugin(agent: Agent, original: Option<&str>) -> Result<Option<String>> {
     Ok(Some(content))
 }
 
-struct Change {
-    path: PathBuf,
+pub(crate) struct Change {
+    pub(crate) path: PathBuf,
     original: Option<String>,
     content: String,
 }
 
 impl Change {
-    fn apply(&self) -> Result<()> {
+    pub(crate) fn apply(&self) -> Result<()> {
         let parent = self.path.parent().context("missing parent directory")?;
         fs::create_dir_all(parent)?;
         let mut tmp = NamedTempFile::new_in(parent)?;
@@ -482,19 +485,31 @@ pub fn run(options: Options) -> Result<u8> {
             agent.name()
         );
         let step = if agent == Agent::Grok {
-            grok_plan(&path, &home, &selected, &path_for)
+            grok_plan(&path, &home, use_env, &selected, &path_for)
         } else {
             plan(agent, &path).map(|change| step(agent, &path, change))
         }
         .with_context(|| format!("cannot configure {}", path.display()))?;
-        steps.push(step);
+        let record = step
+            .1
+            .as_ref()
+            .map(|change| receipt::record(&home, use_env, agent, change))
+            .transpose()?;
+        steps.push((step, record));
     }
-    for (message, change) in steps {
+    for ((message, change), record) in steps {
         if !message.is_empty() {
             println!("{message}");
         }
         if let Some(change) = change {
             change.execute(options.dry_run)?;
+            if !options.dry_run
+                && let Some(record) = record
+            {
+                record.apply().with_context(|| {
+                    format!("cannot save setup record {}", record.path.display())
+                })?;
+            }
         }
     }
     Ok(0)
@@ -557,6 +572,7 @@ fn on_path() -> bool {
 fn grok_plan(
     path: &Path,
     home: &Path,
+    use_env: bool,
     selected: &[Agent],
     path_for: &impl Fn(Agent) -> PathBuf,
 ) -> Result<Step> {
@@ -581,7 +597,8 @@ fn grok_plan(
     }
     let original = read(path)?;
     ensure!(
-        json_config(original.as_deref())? == json_config(merge(Agent::Grok, None)?.as_deref())?,
+        json_config(original.as_deref())? == json_config(merge(Agent::Grok, None)?.as_deref())?
+            && receipt::owns_grok(home, use_env, path, original.as_deref().unwrap_or_default())?,
         "custom Grok hooks would run twice. Review {}",
         path.display()
     );

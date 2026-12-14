@@ -2798,3 +2798,104 @@ fn setup_keeps_one_grok_gate_when_adding_claude_after_cursor() {
     );
     assert!(setup(home, &["--all"]).status.success());
 }
+
+#[test]
+fn uninstall_keeps_ambiguous_hooks_and_edited_agent_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let grok = home.join(".grok/hooks/talanton.json");
+    fs::create_dir_all(grok.parent().unwrap()).unwrap();
+    fs::write(&grok, r#"{"hooks":{"PostToolUse":[],"Stop":[]}}"#).unwrap();
+    assert!(setup(home, &["--harness", "grok,cursor"]).status.success());
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&grok).unwrap()).unwrap();
+    let entries = config["hooks"]["Stop"].as_array_mut().unwrap();
+    entries.push(entries[0].clone());
+    config["hooks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("PostToolUse");
+    let edited = config.to_string();
+    fs::write(&grok, &edited).unwrap();
+    let cursor = home.join(".cursor/hooks.json");
+    fs::write(&cursor, "unfinished edit").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_talanton"))
+        .args(["uninstall", "--yes", "--home"])
+        .arg(home)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read_to_string(grok).unwrap(), edited);
+    assert_eq!(fs::read_to_string(cursor).unwrap(), "unfinished edit");
+}
+
+#[test]
+fn uninstall_preserves_user_hooks_edits_and_state_across_all_agents() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let state = home.join(".pickforge/pickcheck");
+    fs::create_dir_all(&state).unwrap();
+    let claude = home.join(".claude/settings.json");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    // An identical pre-existing hook is not ours, even when setup adds its sibling.
+    let existing = r#"{"hooks":[{"type":"command","command":"talanton hook claude"}]}"#;
+    fs::write(&claude, format!(r#"{{"hooks":{{"Stop":[{existing}]}}}}"#)).unwrap();
+    assert!(setup(home, &["--all"]).status.success());
+    let codex = home.join(".codex/hooks.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&codex).unwrap()).unwrap();
+    settings["hooks"]["Stop"][0]["hooks"][0]["timeout"] = 42.into();
+    settings["hooks"]["PostToolUse"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"command":"my-hook"}));
+    settings["personal"] = true.into();
+    let edited = settings.to_string();
+    fs::write(&codex, &edited).unwrap();
+    let pi = home.join(".pi/agent/extensions/talanton.ts");
+    fs::write(&pi, "user extension").unwrap();
+    assert!(!home.join(".pickforge/talanton").exists());
+    let data = state.join("session.count");
+    fs::write(&data, "keep").unwrap();
+    let uninstall = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_talanton"))
+            .args(["uninstall", "--home"])
+            .arg(home)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let preview = uninstall(&["--dry-run"]);
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("keep modified"));
+    assert_eq!(uninstall(&[]).status.code(), Some(2));
+    assert_eq!(fs::read_to_string(&codex).unwrap(), edited);
+    let applied = uninstall(&["--yes"]);
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(fs::read_to_string(pi).unwrap(), "user extension");
+    assert_eq!(fs::read_to_string(data).unwrap(), "keep");
+    for path in [
+        ".cursor/hooks.json",
+        ".omp/agent/extensions/talanton.ts",
+        ".config/opencode/plugins/talanton.js",
+    ] {
+        assert!(!home.join(path).exists());
+    }
+    let claude: serde_json::Value = serde_json::from_slice(&fs::read(claude).unwrap()).unwrap();
+    assert_eq!(
+        claude["hooks"]["Stop"][0],
+        serde_json::from_str::<serde_json::Value>(existing).unwrap()
+    );
+    assert_eq!(claude["hooks"]["PostToolUse"], serde_json::json!([]));
+    settings["hooks"]["PostToolUse"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    assert_eq!(fs::read_to_string(codex).unwrap(), settings.to_string());
+    assert!(uninstall(&["--yes"]).status.success());
+
+    let grok = home.join(".grok/hooks/talanton.json");
+    assert!(setup(home, &["--harness", "grok"]).status.success());
+    assert!(grok.is_file());
+    assert!(uninstall(&["--yes"]).status.success());
+    assert!(!grok.exists());
+}

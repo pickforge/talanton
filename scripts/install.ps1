@@ -7,9 +7,10 @@
 param(
     [string]$Version = $env:TALANTON_VERSION,
     [string]$BinDir = $(if ($env:TALANTON_BIN_DIR) { $env:TALANTON_BIN_DIR } elseif ($env:PICKCHECK_BIN_DIR) { $env:PICKCHECK_BIN_DIR } else { Join-Path $env:LOCALAPPDATA "Pickforge\Talanton\bin" }),
-    [string]$ReleaseBaseUrl = $(if ($env:TALANTON_RELEASE_BASE_URL) { $env:TALANTON_RELEASE_BASE_URL } else { "https://github.com/pickforge/pickcheck/releases" }),
+    [string]$ReleaseBaseUrl = $(if ($env:TALANTON_RELEASE_BASE_URL) { $env:TALANTON_RELEASE_BASE_URL } else { "https://github.com/pickforge/talanton/releases" }),
     [string]$PublicKey = $(if ($env:TALANTON_PUBLIC_KEY) { $env:TALANTON_PUBLIC_KEY } else { "RWRnkKBrTv0B72xZ3csjZm6Lay5p+GIJInAMGP5zE4U51qZ6e2yJBEfT" }),
     [switch]$RequireSignature,
+    [switch]$Migrate,
     [switch]$NoPathUpdate
 )
 
@@ -88,15 +89,58 @@ function Verify-BinaryRuns {
     }
 }
 
+function Assert-Destination {
+    param([string]$Dest)
+    $receipt = Join-Path $BinDir (".$(Split-Path -Leaf $Dest).install")
+    foreach ($file in @($Dest, "$Dest.prev", $receipt)) {
+        $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "preserving $file. Choose another -BinDir"
+        }
+    }
+    if ($Migrate) { return }
+    if (-not (Test-Path -LiteralPath $Dest) -and -not (Test-Path -LiteralPath $receipt) -and -not (Test-Path -LiteralPath "$Dest.prev")) {
+        return
+    }
+    if (-not (Test-Path -LiteralPath $Dest) -or -not (Test-Path -LiteralPath $receipt)) {
+        throw "unmanaged $Dest. Review it, then use -Migrate or another -BinDir"
+    }
+    if (-not $managed) { throw "this release predates uninstall. Use another -BinDir or -Migrate" }
+    $current = Get-Sha256Hex $Dest
+    $previous = if (Test-Path -LiteralPath "$Dest.prev") { Get-Sha256Hex "$Dest.prev" } else { "(-|[0-9a-f]{64})" }
+    if ([IO.File]::ReadAllText($receipt).TrimEnd() -cnotmatch "^talanton-v1 $current $previous$") {
+        throw "preserving modified installation at $Dest. Review $receipt before using -Migrate"
+    }
+}
+
+function Save-Originals {
+    $saved = Join-Path $BinDir ("talanton-originals." + [Guid]::NewGuid())
+    foreach ($name in @("talanton.exe", "pickcheck.exe")) {
+        foreach ($leaf in @($name, "$name.prev", ".$name.install")) {
+            $file = Join-Path $BinDir $leaf
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                if (-not [IO.Directory]::Exists($saved)) {
+                    [IO.Directory]::CreateDirectory($saved) | Out-Null
+                    Write-Host "Saving old files in $saved"
+                }
+                [IO.File]::Move($file, (Join-Path $saved $leaf))
+            }
+        }
+    }
+}
+
 function Install-BinaryWithBackup {
     param([string]$Source, [string]$Dest)
     $dir = Split-Path -Parent $Dest
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $receipt = Join-Path $dir (".$(Split-Path -Leaf $Dest).install")
+    $current = Get-Sha256Hex $Source
+    $previous = if (Test-Path -LiteralPath $Dest) { Get-Sha256Hex $Dest } else { "-" }
     $prev = "$Dest.prev"
-    $staged = Join-Path $dir (".$(Split-Path -Leaf $Dest).install.$PID")
+    $staged = Join-Path $dir (".$(Split-Path -Leaf $Dest).install.$([Guid]::NewGuid())")
     Copy-Item -LiteralPath $Source -Destination $staged -Force
     if (Test-Path -LiteralPath $Dest -PathType Leaf) {
-        $earlier = Join-Path $dir (".$(Split-Path -Leaf $Dest).earlier.$PID")
+        $earlier = Join-Path $dir (".$(Split-Path -Leaf $Dest).earlier.$([Guid]::NewGuid())")
         $hadPrev = Test-Path -LiteralPath $prev -PathType Leaf
         if ($hadPrev) { Move-Item -LiteralPath $prev -Destination $earlier -Force }
         try {
@@ -116,6 +160,9 @@ function Install-BinaryWithBackup {
     } else {
         Move-Item -LiteralPath $staged -Destination $Dest -Force
     }
+    if ($managed) {
+        [IO.File]::WriteAllText($receipt, "talanton-v1 $current $previous`n", [Text.Encoding]::ASCII)
+    }
 }
 
 function Ensure-UserPath {
@@ -132,10 +179,18 @@ function Ensure-UserPath {
         [Environment]::SetEnvironmentVariable("Path", $next, "User")
         $sessionParts = @($env:Path.Split(";") | Where-Object { $_.TrimEnd("\").Equals($normalized, [StringComparison]::OrdinalIgnoreCase) })
         if ($sessionParts.Count -eq 0) {
-            $env:Path = "$Dir;$env:Path"
+            $env:Path = "$env:Path;$Dir"
         }
         Write-Host "Added $Dir to your User PATH. Restart open terminals to pick it up."
     }
+}
+
+if (-not [IO.Path]::IsPathRooted($BinDir) -or $BinDir -match '^[A-Za-z]:[^\\/]') {
+    throw "-BinDir must be absolute"
+}
+$BinDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BinDir)
+if ($BinDir -match '(^|[\\/])node_modules([\\/]|$)') {
+    throw "choose a standalone -BinDir outside node_modules"
 }
 
 $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
@@ -229,13 +284,24 @@ try {
     $primarySrc = if ($talantonExe) { $talantonExe } else { $pickcheckExe }
     Verify-BinaryRuns -BinPath $primarySrc -ExpectedVersion $resolvedVersion
     $destTalanton = Join-Path $BinDir "talanton.exe"
-    Install-BinaryWithBackup -Source $primarySrc -Dest $destTalanton
 
     $aliasSrc = if ($pickcheckExe) { $pickcheckExe } else { $primarySrc }
     Verify-BinaryRuns -BinPath $aliasSrc -ExpectedVersion $resolvedVersion
     $destPickcheck = Join-Path $BinDir "pickcheck.exe"
+    # Older updaters cannot refresh a receipt after replacing the executable.
+    $managed = (& $primarySrc --help | Out-String) -match '(?m)^\s+uninstall\s'
+    Assert-Destination $destTalanton
+    Assert-Destination $destPickcheck
+    if ($Migrate) { Save-Originals }
+    Install-BinaryWithBackup -Source $primarySrc -Dest $destTalanton
     Install-BinaryWithBackup -Source $aliasSrc -Dest $destPickcheck
 
+    foreach ($name in @("talanton", "pickcheck")) {
+        $active = Get-Command $name -ErrorAction SilentlyContinue
+        if ($active -and $active.Source -ne (Join-Path $BinDir "$name.exe")) {
+            Write-Warning "$($active.Source) comes first on PATH. Verify $BinDir before removing any legacy npm package."
+        }
+    }
     if (-not $NoPathUpdate) {
         Ensure-UserPath -Dir $BinDir
     }

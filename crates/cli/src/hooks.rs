@@ -991,12 +991,16 @@ fn state_dir_from(
         return Ok(PathBuf::from(path));
     }
     let home = home.context("cannot determine home directory")?;
+    Ok(state_under(&home))
+}
+
+pub(crate) fn state_under(home: &Path) -> PathBuf {
     let talanton = home.join(".pickforge").join("talanton");
     let legacy = home.join(".pickforge").join("pickcheck");
     if !talanton.exists() && legacy.exists() {
-        Ok(legacy)
+        legacy
     } else {
-        Ok(talanton)
+        talanton
     }
 }
 

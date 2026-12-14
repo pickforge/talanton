@@ -740,6 +740,7 @@ talanton hook grok
 talanton init
 talanton [--color auto|always|never] doctor [--coverage]
 talanton update [--check]
+talanton uninstall [--dry-run | --yes] [--home <dir>]
 talanton --version
 ```
 
@@ -1263,6 +1264,37 @@ Setup plans all changes before writing. It preserves unrelated JSON settings and
 refuses to replace plugins edited outside setup. It can refresh its own unchanged plugins. Each file is written separately.
 If a write fails, check the paths already reported and repeat the preview.
 
+Setup writes one record per changed agent and path in the state directory under
+`setup/`. Each record lists the events setup added. Only files created by setup
+get a whole-file SHA-256. No settings or file contents go into the record.
+With `--home`, use the same state-directory fallback under that home, ignoring environment overrides.
+
+### `uninstall`
+
+Preview with `--dry-run`. A preview never writes files or contacts the network.
+An interactive removal lists the plan and asks for confirmation, defaulting to no.
+Scripts must pass `--yes`. Use the same home and directory overrides as setup.
+With `--home`, only undo integrations. Keep both executables and their backups.
+
+The command checks all seven agents. It removes unchanged generated files.
+In shared JSON it removes only a unique, unchanged hook for a recorded event.
+Edited plugins, unrelated hooks, existing settings and unrecorded files stay in place.
+The command removes processed records. It keeps session data, project files,
+directories and PATH settings. Check any remaining custom hooks before restarting agents.
+
+The installers write `.<executable>.install` beside each binary only when the
+downloaded CLI lists `uninstall` in its help. Older releases cannot refresh these
+records after an update. Use an empty directory or explicit migration for those releases. Each record holds
+`talanton-v1`, the SHA-256 of that executable and the SHA-256 of its previous
+version (or `-`), separated by spaces. Reinstallation checks both destinations
+before replacing either. Explicit `--migrate` or `-Migrate` moves existing regular files
+and receipts to a separate `talanton-originals.*` directory before installation.
+The uninstaller leaves those originals and the update lock alone.
+It checks both executables and their backups
+against these records. It never follows a file symlink to remove its target.
+On Windows it renames the running binary into a temporary directory. A PowerShell
+process removes that copy after exit. Unrecorded builds can undo setup only.
+
 ### `hook claude`
 
 Reads the Claude Code hook JSON from stdin and dispatches on `hook_event_name`:
@@ -1682,7 +1714,10 @@ the latest release's `update.json` monthly before `expires` lapses).
    restores both binaries and never deletes the backup if rollback itself fails.
 
 It prints `updated talanton <old> to <new>; the previous binary is <path>`.
-For a binary inside an npm package it adds one `note:` line, see Limits.
+For a recorded standalone pair, the update also verifies and replaces the companion
+binary and refreshes the records. A modified companion stays in place with a warning.
+For a manual or older unrecorded installation, use the first unused backup name
+(`.prev`, `.prev.1`, and so on). Never overwrite an unrecognized backup.
 `talanton update --check` does steps 1 to 4, checks that the release has a
 build for this platform, and prints
 `talanton <new> is available (this is <old>); run 'talanton update'` or the
@@ -1707,9 +1742,9 @@ Limits:
   the system `tar`; on Windows both are the tools of `%SystemRoot%\System32`.
   The transport is not trusted, the signature is.
 - The folder of the binary must be writable. If it is not, the error names it.
-- A binary inside an npm package is replaced like any other, and the command
-  says so in a `note:` line. A reinstall of the package restores the version
-  that the package pins, so a pinned npm version still pins the gate in CI.
+- Inside `node_modules`, update and uninstall exit 2 before changing files.
+  They show the platform installer and leave package removal to the user.
+  An explicit `update --check` can still query the release.
 - On Unix, POSIX extended ACLs on the old binary are not preserved across
   atomic replacement (accepted platform limitation to keep the binary static
   and free of native ACL library dependencies).

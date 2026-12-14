@@ -11,18 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::native::{self, Receipt};
 use anyhow::{Context as _, Result, anyhow, bail};
 use semver::Version;
-use sha2::{Digest, Sha256};
 
 use super::{
     Asset, Context, DOWNLOAD_TIMEOUT, DOWNLOAD_URL, from_source_message, latest, net, now,
 };
 
-#[cfg(windows)]
-const INSTALL_HINT: &str = "irm https://pickforge.dev/talanton/install.ps1 | iex";
-#[cfg(not(windows))]
-const INSTALL_HINT: &str = "curl -fsSL https://pickforge.dev/talanton/install.sh | sh";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_VERSION_STDOUT_BYTES: u64 = 1024;
@@ -47,31 +43,17 @@ impl Outcome {
                 from,
                 version,
                 previous,
-            } => {
-                let mut line = format!(
-                    "updated {program} {from} to {version}; the previous binary is {}",
-                    previous.display()
-                );
-                if in_node_modules(previous) {
-                    line.push_str(
-                        "\nnote: this binary belongs to an npm package; \
-                         a reinstall of that package restores the version it pins",
-                    );
-                }
-                line
-            }
+            } => format!(
+                "updated {program} {from} to {version}; the previous binary is {}",
+                previous.display()
+            ),
         }
     }
 }
 
-fn in_node_modules(path: &Path) -> bool {
-    path.components()
-        .any(|part| part.as_os_str() == "node_modules")
-}
-
 /// The file to replace. A symlink to the binary, such as the one a package
 /// manager puts in `PATH`, resolves to the binary itself.
-pub(super) fn current_binary() -> Result<PathBuf> {
+pub(crate) fn current_binary() -> Result<PathBuf> {
     let path = env::current_exe().context("cannot find the running binary")?;
     let real =
         fs::canonicalize(&path).with_context(|| format!("cannot resolve {}", path.display()))?;
@@ -91,6 +73,7 @@ fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
 /// `binary`. The old binary stays next to it as `<binary>.prev`. Only the
 /// process that holds the file `lock` installs.
 pub(super) fn install(context: &Context<'_>, binary: &Path, lock: &Path) -> Result<Outcome> {
+    native::standalone(binary)?;
     if !context.release {
         bail!("{}", from_source_message(context.program));
     }
@@ -98,6 +81,7 @@ pub(super) fn install(context: &Context<'_>, binary: &Path, lock: &Path) -> Resu
     let Some(_lock) = super::lock(lock).map_err(|_| cannot_write(folder))? else {
         bail!("another {} update is running", context.program);
     };
+    let managed = Receipt::check(binary)?.is_some();
     // Another update may have replaced the file after this process started.
     // The version on disk counts, so that update is never undone.
     let installed = version_of(binary)
@@ -122,7 +106,7 @@ pub(super) fn install(context: &Context<'_>, binary: &Path, lock: &Path) -> Resu
         context.program,
     )?;
     check_runs(&new, &release.version)?;
-    let previous = replace(binary, &new, staging.path())?;
+    let previous = install_pair(binary, &new, staging.path(), &release.version, managed)?;
     Ok(Outcome::Updated {
         from: installed,
         version: release.version,
@@ -130,52 +114,103 @@ pub(super) fn install(context: &Context<'_>, binary: &Path, lock: &Path) -> Resu
     })
 }
 
-/// A private folder next to the binary, so the final rename stays on one file
-/// system.
-struct Staging(PathBuf);
+// Only update the companion installed by our installer. Never infer ownership
+// from the file name or run an unknown executable to determine its version.
+fn install_pair(
+    binary: &Path,
+    new: &Path,
+    staging: &Path,
+    version: &Version,
+    managed: bool,
+) -> Result<PathBuf> {
+    let saved = Receipt::check(binary)?;
+    anyhow::ensure!(
+        saved.is_some() == managed,
+        "installation changed during update"
+    );
+    let Some(saved) = saved else {
+        return replace_unmanaged(binary, new, staging);
+    };
+    for other in native::executables(binary) {
+        if other == binary {
+            continue;
+        }
+        match Receipt::check(&other) {
+            Ok(Some(record)) => {
+                let companion =
+                    new.with_file_name(other.file_name().context("missing alias name")?);
+                anyhow::ensure!(
+                    companion != new && fs::symlink_metadata(&companion)?.is_file(),
+                    "missing companion binary"
+                );
+                check_runs(&companion, version)?;
+                replace_recorded(&other, &companion, staging, record)?;
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("note: keeping {}. {error}", other.display()),
+        }
+    }
+    replace_recorded(binary, new, staging, saved)
+}
+
+// Never rotate a backup we cannot identify. A previous standalone
+// release or a manual install has no receipt.
+fn replace_unmanaged(binary: &Path, new: &Path, staging: &Path) -> Result<PathBuf> {
+    let base = native::backup(binary);
+    let mut previous = base.clone();
+    let mut index = 0;
+    loop {
+        match previous.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                index += 1;
+                previous = base.with_added_extension(index.to_string());
+            }
+        }
+    }
+    swap(binary, new, &previous, staging)?;
+    Ok(previous)
+}
+
+fn replace_recorded(binary: &Path, new: &Path, staging: &Path, saved: Receipt) -> Result<PathBuf> {
+    let hash = native::digest(new)?.context("missing new binary")?;
+    let previous = replace(binary, new, staging)?;
+    saved.refresh(&hash)?;
+    Ok(previous)
+}
+
+struct Staging(tempfile::TempDir);
 
 impl Staging {
     fn new(dir: &Path) -> Result<Self> {
-        let path = dir.join(format!(".talanton-update-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut builder = fs::DirBuilder::new();
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".talanton-update-");
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&path).map_err(|_| cannot_write(dir))?;
-        Ok(Self(path))
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        builder
+            .tempdir_in(dir)
+            .map(Self)
+            .map_err(|_| cannot_write(dir))
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
 fn cannot_write(dir: &Path) -> anyhow::Error {
-    if in_node_modules(dir) {
-        anyhow!(
-            "cannot write {}. Install standalone Talanton with {INSTALL_HINT}",
-            dir.display()
-        )
-    } else {
-        anyhow!("cannot write {}", dir.display())
-    }
+    anyhow!("cannot write {}", dir.display())
 }
 
 fn check_asset(bytes: &[u8], asset: &Asset) -> Result<()> {
     if bytes.len() as u64 != asset.size {
         bail!("the download has the wrong size");
     }
-    let hex: String = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hex = native::hash(bytes);
     if !hex.eq_ignore_ascii_case(asset.sha256.trim()) {
         bail!("the download does not match its sha256");
     }
@@ -335,9 +370,7 @@ fn wait_for_child(child: &mut Child, deadline: Instant) -> io::Result<ExitStatus
 /// Keeps the old binary as `<binary>.prev`, then puts the new one in its
 /// place. Returns the path of the old binary.
 fn replace(binary: &Path, new: &Path, staging: &Path) -> Result<PathBuf> {
-    let mut previous = binary.as_os_str().to_owned();
-    previous.push(".prev");
-    let previous = PathBuf::from(previous);
+    let previous = native::backup(binary);
     swap(binary, new, &previous, staging)
         .with_context(|| format!("cannot replace {}", binary.display()))?;
     Ok(previous)
@@ -399,6 +432,18 @@ fn earlier_backup_path(previous: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+#[cfg(any(not(unix), test))]
+fn stash_previous(previous: &Path, earlier: &Path) -> io::Result<bool> {
+    if !previous.try_exists()? {
+        return Ok(false);
+    }
+    if earlier.symlink_metadata().is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(previous, earlier)?;
+    Ok(true)
+}
+
 /// Renames `binary` to `previous`, then `new` to `binary` with retries. Any
 /// earlier `previous` file is stashed beside `previous` (outside `staging`) so
 /// it is never deleted by staging cleanup if rollback itself fails.
@@ -411,12 +456,7 @@ fn swap_with_rollback(
     delay: Duration,
 ) -> io::Result<()> {
     let earlier = earlier_backup_path(previous);
-    let had_earlier = if previous.exists() {
-        fs::rename(previous, &earlier)?;
-        true
-    } else {
-        false
-    };
+    let had_earlier = stash_previous(previous, &earlier)?;
     if let Err(error) = fs::rename(binary, previous) {
         if had_earlier {
             let _ = fs::rename(&earlier, previous);

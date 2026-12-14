@@ -54,7 +54,17 @@ mod unix {
         let stage = root.join("stage");
         let pkg = stage.join(format!("pickforge-talanton-{target}"));
         fs::create_dir_all(&pkg).unwrap();
-        write_script(&pkg.join("talanton"), &format!("echo 'talanton {version}'"));
+        let help = if version == "0.7.0" {
+            ""
+        } else {
+            "  uninstall  Remove"
+        };
+        write_script(
+            &pkg.join("talanton"),
+            &format!(
+                r#"if [ "$1" = --help ]; then echo '{help}'; else echo 'talanton {version}'; fi"#
+            ),
+        );
         write_script(
             &pkg.join("pickcheck"),
             &format!("echo 'pickcheck {version}'"),
@@ -175,9 +185,37 @@ mod unix {
         assert!(bin_dir.join("talanton.prev").is_file());
         assert!(bin_dir.join("pickcheck.prev").is_file());
 
+        fs::remove_file(bin_dir.join("talanton.prev")).unwrap();
+        assert!(run_installer(&[]).status.success());
+
+        // A custom alias must block the default reinstall before either swap.
+        fs::write(bin_dir.join("pickcheck"), "custom").unwrap();
+        assert!(!run_installer(&[]).status.success());
+        assert_eq!(
+            fs::read_to_string(bin_dir.join("pickcheck")).unwrap(),
+            "custom"
+        );
+        assert!(run_installer(&["--migrate"]).status.success());
+        let saved = fs::read_dir(&bin_dir)
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("talanton-originals.")
+            })
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read_to_string(saved.join("pickcheck")).unwrap(),
+            "custom"
+        );
+        assert!(saved.join("talanton.prev").is_file());
+
         // Expired manifest is rejected for `latest` installs.
         let expired_dir = tempfile::tempdir().unwrap();
-        let (expired_url, expired_key) = build_fixture(expired_dir.path(), "9.9.9", 100);
+        let (expired_url, expired_key) = build_fixture(expired_dir.path(), "0.7.0", 100);
         let mut expired_cmd = Command::new("/bin/sh");
         expired_cmd
             .arg(&script)
@@ -194,18 +232,29 @@ mod unix {
             String::from_utf8_lossy(&expired.stderr)
         );
 
-        // Explicitly pinned `--version 9.9.9` still installs a superseded/expired historical release
-        // once signature and exact version match.
+        // Older updaters must not inherit a receipt they cannot refresh.
         let mut pinned_cmd = Command::new("/bin/sh");
         pinned_cmd
             .arg(&script)
-            .args(["--version", "9.9.9"])
+            .args(["--version", "0.7.0"])
             .args(["--bin-dir", expired_dir.path().join("pinned-bin").to_str().unwrap()])
             .args(["--release-base-url", &expired_url]);
         if let Some(key) = &expired_key {
             pinned_cmd.args(["--public-key", key, "--require-signature"]);
         }
         let pinned = pinned_cmd.output().unwrap();
+        assert!(
+            !expired_dir
+                .path()
+                .join("pinned-bin/.talanton.install")
+                .exists()
+        );
+        assert!(
+            !expired_dir
+                .path()
+                .join("pinned-bin/.pickcheck.install")
+                .exists()
+        );
         assert!(
             pinned.status.success(),
             "pinned historical install failed:\nstderr: {}",
@@ -328,4 +377,74 @@ mod windows {
         assert!(bin_dir.join("talanton.exe.prev").is_file());
         assert!(bin_dir.join("pickcheck.exe.prev").is_file());
     }
+}
+
+#[test]
+fn standalone_uninstall_only_removes_recorded_binaries_and_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bin = root.join(format!("talanton{}", std::env::consts::EXE_SUFFIX));
+    let alias = root.join(format!("pickcheck{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_talanton"), &bin).unwrap();
+    let record = |path: &Path, previous: &[u8]| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        fs::write(
+            root.join(format!(".{name}.install")),
+            format!(
+                "talanton-v1 {} {}\n",
+                sha256_hex(&fs::read(path).unwrap()),
+                sha256_hex(previous)
+            ),
+        )
+        .unwrap();
+        let prev = root.join(format!("{name}.prev"));
+        fs::write(&prev, previous).unwrap();
+        prev
+    };
+    let prev = record(&bin, b"older");
+    fs::write(&alias, "alias").unwrap();
+    let alias_prev = record(&alias, b"old alias");
+    fs::write(&alias, "replacement").unwrap();
+    fs::write(&prev, "my backup").unwrap();
+    let run = |flag: &str| {
+        Command::new(&bin)
+            .env("TALANTON_HOME", root.join("state"))
+            .args(["uninstall", flag])
+            .output()
+            .unwrap()
+    };
+    // A manual replacement of the running executable must protect the entire pair.
+    let receipt = root.join(format!(".talanton{}.install", std::env::consts::EXE_SUFFIX));
+    let original = fs::read(&receipt).unwrap();
+    fs::write(&receipt, "talanton-v1 truncated").unwrap();
+    let invalid = run("--yes");
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid installation record"));
+    assert!(bin.exists() && alias_prev.exists());
+    fs::write(
+        &receipt,
+        format!("talanton-v1 {} -\n", sha256_hex(b"other")),
+    )
+    .unwrap();
+    let protected = run("--yes");
+    assert!(protected.status.success(), "{protected:?}");
+    assert!(bin.exists() && alias_prev.exists() && receipt.exists());
+    fs::write(&receipt, original).unwrap();
+
+    let preview = run("--dry-run");
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(alias_prev.exists());
+    let isolated = Command::new(&bin)
+        .args(["uninstall", "--yes", "--home"])
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(isolated.status.success());
+    assert!(bin.exists() && alias_prev.exists());
+    let removed = run("--yes");
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(!bin.exists());
+    assert!(!alias_prev.exists());
+    assert_eq!(fs::read_to_string(&alias).unwrap(), "replacement");
+    assert_eq!(fs::read_to_string(&prev).unwrap(), "my backup");
 }

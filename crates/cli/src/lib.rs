@@ -3,11 +3,13 @@
 mod budget;
 mod explain;
 mod hooks;
+mod native;
 mod report;
 mod sarif;
 mod session;
 mod setup;
 mod style;
+mod uninstall;
 mod update;
 
 use std::{
@@ -102,6 +104,8 @@ enum Command {
     },
     /// Configure coding agents using the installed Talanton binary.
     Setup(setup::Options),
+    /// Remove the standalone installation and unchanged integrations. Keep user data.
+    Uninstall(uninstall::Options),
     /// Run as a native coding-agent hook, reading event JSON from stdin.
     Hook {
         #[command(subcommand)]
@@ -135,6 +139,7 @@ impl Command {
             }
             Command::Init => Some(true),
             Command::Setup(_)
+            | Command::Uninstall(_)
             | Command::Hook { .. }
             | Command::Doctor { .. }
             | Command::Update { .. } => None,
@@ -341,6 +346,7 @@ fn run(cli: Cli, program: &'static str, structured: bool) -> Result<u8> {
             stdout_palette,
         ),
         Command::Setup(options) => setup::run(options),
+        Command::Uninstall(options) => uninstall::run(options),
         Command::Hook { harness } => hooks::run(
             match harness {
                 Harness::Claude => hooks::Harness::Claude,
