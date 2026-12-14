@@ -6,6 +6,9 @@
 //! else.
 
 mod install;
+pub(crate) use install::current_binary;
+#[cfg(windows)]
+pub(crate) use net::system_tool;
 mod net;
 
 use std::{
@@ -24,8 +27,8 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 const MANIFEST_URL: &str =
-    "https://github.com/pickforge/pickcheck/releases/latest/download/update.json";
-const DOWNLOAD_URL: &str = "https://github.com/pickforge/pickcheck/releases/download";
+    "https://github.com/pickforge/talanton/releases/latest/download/update.json";
+const DOWNLOAD_URL: &str = "https://github.com/pickforge/talanton/releases/download";
 /// The release workflow signs `update.json` with the matching secret key.
 const PUBLIC_KEY: &str = "RWRnkKBrTv0B72xZ3csjZm6Lay5p+GIJInAMGP5zE4U51qZ6e2yJBEfT";
 
@@ -34,7 +37,7 @@ pub const LEGACY_NO_CHECK_VAR: &str = "PICKCHECK_NO_UPDATE_CHECK";
 const STATE_FILE: &str = "update-check.json";
 /// Held while one process installs an update. The file is next to the binary,
 /// so the lock covers every user and every state directory.
-const UPDATE_LOCK: &str = ".talanton-update.lock";
+pub(crate) const UPDATE_LOCK: &str = ".talanton-update.lock";
 const DAY: u64 = 24 * 60 * 60;
 
 /// The daily check runs at the end of another command, so it gives up fast.
@@ -122,9 +125,6 @@ pub fn command(check_only: bool, program: &'static str) -> Result<u8> {
         remember(found.as_ref().map(|release| &release.version));
         check_line(context.program, &context.current, found.as_ref())
     } else {
-        if !context.release {
-            bail!("{}", from_source_message(context.program));
-        }
         let binary = install::current_binary()?;
         let lock = binary.with_file_name(UPDATE_LOCK);
         let outcome = install::install(&context, &binary, &lock)?;
@@ -172,7 +172,11 @@ fn remember_at(path: &Path, latest: Option<&Version>, now: u64) {
 
 /// An exclusive lock on a file, held until it is dropped. The system also
 /// releases it when the process ends, so a crash leaves no stale lock.
-struct Lock(fs::File);
+pub(crate) struct Lock(fs::File);
+
+pub(crate) fn installation_lock(binary: &Path) -> Result<Lock> {
+    lock(&binary.with_file_name(UPDATE_LOCK))?.context("another update or uninstall is running")
+}
 
 impl Drop for Lock {
     fn drop(&mut self) {
@@ -217,7 +221,9 @@ fn lock_wait(path: &Path, wait: Duration) -> io::Result<Option<Lock>> {
     }
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
-        std::thread::sleep(LOCK_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
+        std::thread::sleep(
+            LOCK_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+        );
         if let Some(guard) = lock(path)? {
             return Ok(Some(guard));
         }
@@ -329,7 +335,9 @@ fn daily_notice_with_wait(
 ) -> Option<String> {
     // Commands that run at the same time share one lookup. A text command waits
     // briefly for a concurrent lookup so its notice is not delayed to the next run.
-    let _lock = lock_wait(&path.with_extension("lock"), wait).ok().flatten()?;
+    let _lock = lock_wait(&path.with_extension("lock"), wait)
+        .ok()
+        .flatten()?;
     let mut state = State::load(path);
     if day_passed(state.checked_at, now) {
         state.checked_at = now;
