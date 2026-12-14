@@ -1,32 +1,29 @@
 # Install Pickforge Talanton
 
 You are an AI coding agent. Install **Pickforge Talanton** (`talanton`) for the user.
-Perform the installation and verification instead of only describing the commands.
+Run the installation and verification steps rather than only listing commands.
 
 Pickforge Talanton was formerly named PickCheck (and before 0.3.0, `complexity-gate`).
 Existing `pickcheck` hooks, `.pickcheck.json` files, and `~/.pickforge/pickcheck/` state
-continue to work during the `0.x` compatibility window; never move or delete user data
-silently. If a pre-0.3.0 `complexity-gate` install exists, remove its hooks and package
-first as noted in [the README](README.md#historical-note-renamed-from-complexity-gate-030).
+keep working during the `0.x` compatibility window. Never move or delete user data silently.
+If a pre-0.3.0 `complexity-gate` install exists, remove its hooks and package first as noted
+in [the README](README.md#historical-note-renamed-from-complexity-gate-030).
 
 ## Choose integrations
 
-Supported harnesses are Claude Code, Codex, Pi, OMP, Grok, Cursor, and
-OpenCode.
+Supported harnesses: Claude Code, Codex, Pi, OMP, Grok, Cursor, and OpenCode 2.
 
-If the user named the harnesses, use that selection. Otherwise, detect the
-harnesses installed on the machine and ask one short question listing them.
-Allow the user to choose a comma-separated list, `all`, or `none`. `none` means
-install only the command-line tool.
+If the user named harnesses, use that list. Otherwise, detect installed harnesses on the
+machine and ask one short question listing them. Let the user pick a comma-separated list,
+`all`, or `none` (CLI binary only).
 
-Do not enable an integration the user declined. Preserve existing settings and
-hooks.
+Do not enable declined integrations. Keep existing settings and hooks intact.
 
 ## Install
 
-### Option A: Standalone native binary (recommended for CLI-only or no Node.js)
+### Step 1: Install the standalone native binary (no Node.js, no `sudo`)
 
-Never use `sudo`.
+Install for the current user. Never use `sudo`.
 
 **Linux and macOS:**
 
@@ -40,46 +37,37 @@ curl -fsSL https://pickforge.dev/talanton/install.sh | sh
 irm https://pickforge.dev/talanton/install.ps1 | iex
 ```
 
-This installs `talanton` and the `pickcheck` compatibility alias into a
-user-writable directory (`~/.local/bin` on Unix, `%LOCALAPPDATA%\Pickforge\Talanton\bin`
-on Windows) with zero Node.js dependency.
+This installs `talanton` and the `pickcheck` compatibility alias into a user-writable
+directory (`~/.local/bin` on Unix, `%LOCALAPPDATA%\Pickforge\Talanton\bin` on Windows)
+without Node.js. Both installers fetch `update.json` and `update.json.minisig` over HTTPS,
+check expiry, verify byte size, SHA-256, and `--version`, and verify the Ed25519 signature
+when `minisign` is on `PATH`. If `minisign` is absent, they warn and fall back to HTTPS
+manifest, byte-size, and SHA-256 checks; set `TALANTON_REQUIRE_SIGNATURE=1` (or pass
+`--require-signature` / `-RequireSignature`) to fail instead.
 
-### Option B: npm package (includes `talanton-install` for hooks and plugins)
+### Step 2: Configure the selected agents
 
-If the user selected harness integrations, check that Node.js 22 or newer and
-npm are available, then run:
+Skip this step if the user chose `none`. Run `talanton setup --help` first.
+If the command is missing, report the installed version and leave the agents unchanged.
+Version 0.7.0 predates native setup.
 
-```sh
-npm install --global @pickforge/talanton
-```
-
-Do not use `sudo` to work around npm permission errors. Use the user's existing
-Node version manager or explain the permission problem.
-
-If Node.js 22 cannot be used, install the binary with Option A above or from
-[GitHub Releases](https://github.com/pickforge/pickcheck/releases). Explain
-that Pi, OMP, and OpenCode plugin installation still requires their package tooling.
-
-## Configure hooks and plugins
-
-Run the installer non-interactively with the user's selection. Replace the
-example list with the chosen harnesses:
+Use the selected names in place of `claude,codex`. Valid names are `claude`, `codex`,
+`cursor`, `grok`, `pi`, `omp`, and `opencode`. Use `--all` only if the user chose all seven.
 
 ```sh
-talanton-install --harness claude,codex
+talanton setup --harness claude,codex --dry-run
+talanton setup --harness claude,codex
 ```
 
-Use `talanton-install --all` only when the user selected all harnesses.
-The installer merges JSON hooks without replacing unrelated configuration. It
-uses the native Pi, OMP, and OpenCode package commands. Grok reuses compatible
-Claude Code or Cursor hooks when present so the gate does not run twice.
+Check the planned paths before applying changes. If setup reports a conflict, stop and
+report the path. Do not remove existing plugins or replace user settings.
+Restart the selected agents with `talanton` on their `PATH`.
 
 ## Add agent instructions
 
-If the user wants Pickforge Talanton used for every coding and review task, add the
-following text to the project or global agent instruction file they choose.
-Preserve the existing file. If they did not choose project or global scope, ask
-before editing it.
+If the user wants Pickforge Talanton used on every coding and review task, append the block
+below to their chosen project or global instruction file without altering existing text. If
+they did not specify project or global scope, ask before editing.
 
 ```md
 Use Pickforge Talanton (`talanton`) for every coding and code-review task. Run
@@ -90,7 +78,7 @@ estimating its complexity.
 
 ## Verify
 
-Run these commands from a Git repository:
+Run these commands inside a Git repository:
 
 ```sh
 talanton --version
@@ -98,14 +86,12 @@ talanton doctor
 talanton check --changed
 ```
 
-Run the final command from inside the repository. It intentionally fails instead
-of scanning the current directory when no Git `HEAD` is available. If it reports
-violations, run the printed scoped `--verbose` command for one file at a time.
+`talanton check --changed` requires a Git `HEAD`. If it reports violations, run the
+printed scoped `--verbose` command on one file at a time.
 
-Confirm the selected harness configuration contains `talanton` (or legacy
-`pickcheck`), without printing unrelated configuration or secrets. For Pi, OMP,
-and OpenCode, use their plugin-list or resolved-config command when available.
+If you configured agents, repeat the preview. Confirm that no further writes are planned.
+Check that the agents load the [configured hooks or extensions](docs/hooks.md).
+Do not print unrelated settings or secrets.
 
-Report the installed version, enabled harnesses, instruction-file scope, and
-verification results. If anything failed, report the exact failed step and
-leave existing configuration intact.
+Report the installed version, enabled harnesses, instruction-file scope, and verification
+results. On failure, report the exact failed step and any paths already written.

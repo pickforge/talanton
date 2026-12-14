@@ -1,40 +1,35 @@
-# Pickforge Talanton — specification v1
+# Pickforge Talanton: specification v1
 
 Pickforge Talanton (`talanton`) was formerly named PickCheck (and before 0.3.0,
-`complexity-gate`). During the `0.x` compatibility window (at least 6 months and
-through all `0.x` releases until `v1.0.0`), the `pickcheck` CLI alias,
-`.pickcheck.json` fallback, and existing `~/.pickforge/pickcheck/` state
-directory remain supported without silent migration. Pre-0.3.0 `complexity-gate`
-files are neither read nor migrated.
+`complexity-gate`). During the `0.x` compatibility window (at least 6 months and through
+all `0.x` releases until `v1.0.0`), the `pickcheck` CLI alias, `.pickcheck.json` fallback,
+and existing `~/.pickforge/pickcheck/` state directory stay supported without silent
+migration. Pre-0.3.0 `complexity-gate` files are neither read nor migrated.
 
-One static binary that measures function complexity with tree-sitter and blocks
-coding agents from finishing while the functions they
-changed exceed the limits. No external linters. Manual counting by a model is
-never an accepted measurement.
+Talanton is a single static binary that measures function complexity with tree-sitter and
+blocks coding agents from finishing while changed functions exceed limits. It uses no
+external linters. Manual counting by a model is never an accepted measurement.
 
-This document is the contract. Implementation, tests, and the harness installer
-package follow it; deviations are reported in the PR, not decided silently.
+This document is the contract. Implementation, tests, and the harness installer follow it;
+explain deviations in the PR instead of changing behavior silently.
 
 ## Non-goals
 
-- Exact parity with ESLint, clippy, radon, gocyclo, or DCM. We are deterministic
-  and at least as strict as those tools on the golden fixtures; small counting
-  differences are expected and documented per language.
-- Replacing repo-level CI gates (ESLint/clippy). Those stay; this is the
-  agent-side gate.
+- Exact parity with ESLint, clippy, radon, gocyclo, or DCM. Talanton is deterministic and
+  at least as strict as those tools on the golden fixtures; small counting differences are
+  expected and documented per language.
+- Replacing repo-level CI gates (ESLint or clippy). Those stay; Talanton is the agent-side
+  gate.
 
-`talanton` measures how hard code is to *read*. It does not enforce policy.
-Rules of the form "this API is banned", "errors must be typed", "no `any`", or
-"no `unwrap()`" belong to clippy, ESLint, oxlint, and `dart analyze`, which
-already own them, resolve types, and see the whole program. Such rules need
-per-language allowlists and cross-file resolution that a single-file syntactic
-analyzer cannot provide honestly, so they stay out of scope even when the
-underlying problem is real.
+`talanton` measures how hard code is to read, not policy compliance. Rules such as "this
+API is banned", "errors must be typed", "no `any`", or "no `unwrap()`" belong to clippy,
+ESLint, oxlint, and `dart analyze`, which resolve types and see the whole program. Those
+rules need per-language allowlists and cross-file analysis that a single-file syntactic
+analyzer cannot provide accurately, so they stay out of scope.
 
-The test budget (`talanton tests`) is a size measure of the repository: test
-lines against source lines, held under a ceiling the repository sets. It is
-not a policy rule about APIs, and it does not judge whether a test is good,
-covers anything, or should exist.
+The test budget (`talanton tests`) measures repository size: test lines per source line
+against a repo-defined ceiling. It is not an API policy rule and does not judge whether a
+test is useful, covers behavior, or should exist.
 
 ## Metrics (per function)
 
@@ -77,25 +72,21 @@ enclosing function's depth.
 
 ### Boolean operator density
 
-`bool_ops` measures the widest single boolean expression in a function, not the
-function's total. A function can sit far below the `complexity` limit and still
-contain one opaque five-clause condition; cyclomatic spreads those operators
-across the whole function, this metric does not.
+`bool_ops` measures the widest single boolean expression in a function, not the total
+across the function. A function can sit well below the `complexity` limit and still hold
+one dense five-clause condition; cyclomatic complexity averages that across the function,
+while `bool_ops` flags it directly.
 
-A *boolean chain root* is a short-circuit boolean operator node (the same
-operators the decision-point rules list: `&&`, `||`, `??`, Kotlin `?:`, Python `and`/`or`,
-Shell `test` `-a`/`-o`, and the assignment forms `&&=`, `||=`, `??=`) whose parent is not itself one of
-those operators. For each chain root, count every short-circuit boolean operator
-in its subtree, not descending into nested function or closure bodies or into
-conditional expressions.
-`bool_ops` is the maximum over all chain roots in the function; a function with
-no boolean operator scores 0.
+A *boolean chain root* is a short-circuit boolean operator node (`&&`, `||`, `??`, Kotlin
+`?:`, Python `and`/`or`, Shell `test` `-a`/`-o`, and assignment forms `&&=`, `||=`, `??=`)
+whose parent is not one of those operators. For each chain root, count every short-circuit
+boolean operator in its subtree without descending into nested functions, closures, or
+conditional expressions. `bool_ops` is the maximum across all chain roots in the function,
+or 0 if none exists.
 
-Parenthesised grouping does not break a chain: `a && (b || c)` is one chain of
-2. A conditional expression does break one, because a ternary is not a boolean
-operator: in `(a && b) ? (c || d) : e` the two chains score 1 each.
-
-Nested functions are measured separately, as with every other metric.
+Parentheses do not split a chain: `a && (b || c)` scores 2. Conditional expressions do
+split chains because a ternary is not a boolean operator: `(a && b) ? (c || d) : e` has
+two chains scoring 1 each. Nested functions are measured separately.
 
 ### Widget depth
 
@@ -130,11 +121,11 @@ its arguments dangle on an outer call, so that widget itself is not counted
 where the block-bodied equivalent scores 4). The error is one-sided and
 lenient, which is the safe direction for a gate.
 
-Counting the whole expression tree would inflate the score with value
-constructors — `EdgeInsets.all`, `BorderRadius.circular`, `BoxDecoration`,
-`TextStyle` — which are configuration, not visual nesting. Roughly a fifth of
-constructor-like nodes in a typical Flutter corpus are such values. Depth is
-therefore carried only through *widget slots*:
+Counting the whole expression tree would inflate scores with value constructors
+(`EdgeInsets.all`, `BorderRadius.circular`, `BoxDecoration`, `TextStyle`), which are
+configuration rather than visual nesting. Roughly one fifth of constructor-like nodes in a
+typical Flutter corpus are value constructors. Depth therefore propagates only through
+*widget slots*:
 
 - every positional argument of a constructor-like node; and
 - every named argument whose name is in the widget-slot list below; and
@@ -160,29 +151,26 @@ leaves the argument list dangling for arrow-bodied builders
 (`builder: (c) => Foo(padding: ...)`), so filtering only at the constructor
 would let those subtrees through.
 
-This is deliberately a syntactic proxy. Without type resolution the analyzer
-cannot prove that `Foo(...)` returns a `Widget`; the slot restriction is what
-keeps the proxy honest. Calibrated against 258 Flutter `build` methods (ConstruApp, 3d_portfolio,
-pickarena): median 4, p90 6, p95 7, max 10. The default of 7 fails 6 methods
-(2.3%) — the genuine outliers; a limit of 6 would fail 23 (8.9%) and 5 would
-fail 48 (18.6%). Both the uppercase rule and the slot list are part of
-this contract — changing either changes every score, so they change only with a
-fixture update.
+This is a syntactic proxy. Without type resolution, the analyzer cannot prove that
+`Foo(...)` returns a `Widget`; restricting traversal to widget slots keeps the proxy
+accurate. Calibrated against 258 Flutter `build` methods (ConstruApp, 3d_portfolio,
+pickarena): median 4, p90 6, p95 7, max 10. The default of 7 fails 6 methods (2.3%), the
+real outliers; 6 would fail 23 (8.9%) and 5 would fail 48 (18.6%). Both the uppercase rule
+and the slot list are part of this contract: changing either alters every score, so they
+change only with a fixture update.
 
 ### Cognitive complexity
 
-`cognitive` scores how hard a function's control flow is to follow. It follows
-SonarSource's Cognitive Complexity (G. Ann Campbell, white paper version 1.7)
-with the deviations listed at the end of this section. Where `complexity`
-counts paths, `cognitive` counts breaks in the reading flow and charges more
-for each one the deeper it sits. A `switch` or `match` costs 1 however many
-arms it has, so a flat 30-arm dispatch scores 1. Fifty-four sequential guard
-clauses still score 54, because each guard is its own break; that function is
-a table or a loop waiting to happen, and failing it is intended.
+`cognitive` measures how hard a function's control flow is to read. It follows
+SonarSource's Cognitive Complexity (G. Ann Campbell, white paper version 1.7) with the
+deviations listed below. Unlike `complexity`, which counts paths, `cognitive` counts
+control-flow breaks and adds a nesting penalty for deeper breaks. A `switch` or `match`
+costs 1 regardless of arm count, so a flat 30-arm dispatch scores 1. Fifty-four sequential
+guard clauses still score 54 because each guard is its own break; failing that function is
+intended.
 
-The metric has its own traversal beside the one behind `complexity`; neither
-reuses the other's classification. The walk starts at the function body with a
-nesting level of 0 and adds increments of two sizes:
+The metric uses its own traversal independent of `complexity`. Starting at the function
+body with nesting level 0, it adds two kinds of increments:
 
 | Construct | Adds | Nesting inside it |
 |---|---|---|
@@ -440,48 +428,41 @@ unit.
 
 #### Deviations from the white paper
 
-Nested functions are scored separately and do not raise nesting in the
-enclosing function; the paper nests lambdas into their parent. Keeping every
-metric on the same function boundary matters more here than matching the paper,
-and callback-heavy code would otherwise be charged twice. The one exception is
-a function inside a Svelte template expression, which is never reported on its
-own and so counts toward its template unit without raising nesting.
-
-Recursion is not counted. The paper adds 1 per method in a recursion cycle,
-which needs call resolution. A single-file syntactic pass cannot tell a
-self-call from a same-named method on another receiver and cannot see indirect
-cycles, so any answer it gave would be a guess.
-
-Boolean sequences follow the parse tree rather than the token stream. The two
-agree on the paper's examples, but `a || b && c || d` scores 2 here where a
-token reading gives 3, because `b && c` is one operand of a single `||` run.
-
-`??` and the logical assignment forms count as sequences, matching `complexity`
-and `bool_ops`. The paper does not cover these constructs, which are defined
-above: Rust `loop`, `while let`, `let ... else` (scored as an `if`), and let
-chains; Dart `on T` handlers and collection `if` / `for`; Python comprehension
-clauses; Go `select` and `goto`; and Svelte template blocks.
+- **Nested functions:** Scored separately and do not increase nesting in the enclosing
+  function (the paper nests lambdas into their parent). Keeping every metric on the same
+  function boundary avoids double-counting callback-heavy code. The only exception is a
+  function inside a Svelte template expression, which is never reported separately and
+  counts toward its template unit without raising nesting.
+- **Recursion:** Not counted. The paper adds 1 per method in a recursion cycle, which
+  requires call resolution. A single-file syntactic pass cannot distinguish a self-call
+  from a same-named method on another receiver or detect indirect cycles.
+- **Boolean sequences:** Follow the parse tree rather than the token stream. Both agree on
+  the paper's examples, while `a || b && c || d` scores 2 here instead of 3 because
+  `b && c` is one operand of a single `||` run.
+- **Extra constructs:** `??` and logical assignments count as sequences, matching
+  `complexity` and `bool_ops`. Additional constructs defined above include Rust `loop`,
+  `while let`, `let ... else` (scored as `if`), and let chains; Dart `on T` handlers and
+  collection `if` / `for`; Python comprehension clauses; Go `select` and `goto`; and
+  Svelte template blocks.
 
 #### Limits and rollout
 
-`cognitive` defaults to 15 and applies to every language, including Svelte
-template units, and to test files. It is configured like every other metric
-(`limits.cognitive`, `languages.<name>.limits.cognitive`), reported with
-`metric` set to `cognitive`, and leaves the JSON shape and exit codes unchanged.
+`cognitive` defaults to 15 across every language (including Svelte template units) and test
+files. It configures like every other metric (`limits.cognitive`,
+`languages.<name>.limits.cognitive`), reports `metric: "cognitive"`, and keeps the JSON
+shape and exit codes unchanged.
 
-`cognitive` replaces `complexity` as the default gate. `complexity` is still
-measured, but its default limit is `null`, so it fails nothing unless a user or
-repo config sets a number (`"limits": {"complexity": 15}` restores the old
-gate). Existing repo overrides of `complexity` therefore turn the check back on
-for that repo and can be removed. The release notes call out the change, since
-a new default gate can fail existing code on upgrade.
+`cognitive` replaces `complexity` as the default gate. `complexity` is still measured,
+with a default limit of `null` so it does not fail unless configured
+(`"limits": {"complexity": 15}` restores it). Existing repo overrides of `complexity`
+keep that check active and can be removed. Release notes call out the change because a new
+default gate can fail existing code on upgrade.
 
-Measured on 32,805 functions across 19 repositories of the corpus behind issue
-#6: `complexity` 15 fails 118 functions and `cognitive` 15 fails 220. 27 stop
-failing, most of them flat dispatch, and 129 start, because they nest
-conditions that cyclomatic counting could not see. A `complexity` backstop was
-considered and dropped: at 40 it would fail only two functions that pass
-`cognitive`, and both are single boolean chains that `bool_ops` already fails.
+Measured on 32,805 functions across 19 repositories from issue #6: `complexity` 15 fails
+118 functions and `cognitive` 15 fails 220. Twenty-seven stop failing (mostly flat
+dispatch), while 129 start failing because of nested conditions that cyclomatic counting
+missed. A `complexity` backstop of 40 was dropped: it failed only two functions that pass
+`cognitive`, both single boolean chains already caught by `bool_ops`.
 
 ### Function identification
 
@@ -751,6 +732,7 @@ text.
 talanton [--color auto|always|never] check [--changed] [--base <ref> [--fail-on <statuses>]] [--verbose|--summary] [--format text|json|sarif] [--config <path>] [paths…]
 talanton [--color auto|always|never] explain <file>[:<line>] [--function <name>] [--format text|json] [--config <path>]
 talanton [--color auto|always|never] tests [--base <ref> [--fail-on <statuses>]] [--format text|json] [--config <path>] [path]
+talanton setup [--harness <names> | --all] [--dry-run] [--home <dir>]
 talanton hook claude
 talanton hook codex
 talanton hook cursor
@@ -1270,6 +1252,17 @@ Output `json`; `scope` is relative to the cwd (`.` for the cwd itself) and uses
 Exit codes: `0` when no status fails, also always without a ceiling; `1` for
 `over` or a status in the fail set; `2` for a usage or runtime error.
 
+### `setup`
+
+Choose agents interactively or pass a comma-separated list to `--harness`.
+Use `--all` for all seven. Without a terminal, specify one of these options.
+`--dry-run` lists planned writes without creating directories. `--home` takes an
+absolute path and ignores agent directory overrides. See [hook locations](hooks.md).
+
+Setup plans all changes before writing. It preserves unrelated JSON settings and
+refuses to replace plugins edited outside setup. It can refresh its own unchanged plugins. Each file is written separately.
+If a write fails, check the paths already reported and repeat the preview.
+
 ### `hook claude`
 
 Reads the Claude Code hook JSON from stdin and dispatches on `hook_event_name`:
@@ -1473,10 +1466,9 @@ files missing from the diff add one batched `ls-files --stage` (chunked past
 --follow-symlinks` (with `-Z` NUL-delimited framing when any path contains a
 newline) reads the base config of every directory from each checked file and
 from `cwd` up to the root, which serves both the comparison and the base
-config. Working-tree configs reached by the event — together with the inherited
-user config and any `.pickcheck.json` above the repository root — are
-snapshotted once in memory alongside the comparison so a mid-event rewrite
-never splits one event across two config states. The second scan of a config
+config. Working-tree configs reached by the event (along with inherited user config and any
+`.pickcheck.json` above the repository root) are snapshotted once in memory alongside the
+comparison so a mid-event rewrite never splits one event across two config states. The second scan of a config
 change reads each base content that the first scan read from memory. A
 post-edit or `Stop` event with violating files therefore runs at most 9
 commands, 10 when an edited file or a recorded `Stop` file is in no diff (plus
@@ -1596,10 +1588,9 @@ replace its own anchor, and with it the base of its session. An agent that
 changes Git's own configuration, for example with a clean filter in
 `.git/config`, can hide a file from the diff; `Stop` still checks recorded
 plainly tracked regular files (stage-0 `H`, mode `100644`/`100755`) missing
-from the diff, so only unrecorded files changed outside edit hooks — or
-`skip-worktree`, `assume-unchanged`, ignored, submodule, nested-repository,
-and symlink files outside the diff — are not checked by `Stop` (while edit
-events still check them whole). A base config that
+from the diff, so only unrecorded files changed outside edit hooks (or `skip-worktree`,
+`assume-unchanged`, ignored, submodule, nested-repository, and symlink files outside the
+diff) are skipped by `Stop` (while edit events still check them whole). A base config that
 is committed under another spelling than `.pickcheck.json` is not a config
 for the base lookup. Pruning a session that has been idle for 30 days can
 race with that session's next event, which then starts the session with a new
@@ -1639,11 +1630,10 @@ per grammar, node kinds whose name contains `if`, `for`, `while`, `loop`, `match
 
 ### `update`
 
-Pickforge Talanton never replaces itself on its own. A new version of the gate can fail
-code that passed before, so the version changes only when the user runs
-`talanton update`.
+Pickforge Talanton never updates itself automatically. Because a newer gate version can
+fail code that previously passed, updates happen only when you run `talanton update`.
 
-A release is described by `update.json`, an asset of the GitHub release:
+Each GitHub release ships an `update.json` asset:
 
 ```json
 {
@@ -1712,7 +1702,7 @@ Limits:
   - Only a release build updates: the release workflow builds with
     `TALANTON_RELEASE=1` (and `PICKCHECK_RELEASE=1`). Any other binary was built from source, and `update`
     exits 2 for it. `update --check` still works.
-  - During the `0.x` compatibility window, releases publish both `pickforge-talanton-<target>` and compatibility bridge `pickcheck-<target>` archives inside the same signed `update.json` (signed with the existing Ed25519 key) so pre-rename `pickcheck update` binaries upgrade seamlessly.
+  - During the `0.x` compatibility window, releases publish both `pickforge-talanton-<target>` and compatibility bridge `pickcheck-<target>` archives inside the same signed `update.json` (signed with the existing Ed25519 key) so pre-rename `pickcheck update` binaries upgrade directly.
 - Downloads run through the system `curl` over HTTPS, and archives unpack with
   the system `tar`; on Windows both are the tools of `%SystemRoot%\System32`.
   The transport is not trusted, the signature is.
@@ -1774,7 +1764,7 @@ Resolution, later wins, shallow merge per top-level key:
 1. built-in defaults (`config.default.json`, embedded)
 2. user: `$XDG_CONFIG_HOME/talanton/config.json` (default `~/.config/talanton/config.json`), falling back read-only to `$XDG_CONFIG_HOME/pickcheck/config.json` when the new file does not exist
 3. repo: nearest `.talanton.json` (or legacy `.pickcheck.json` read-only fallback) walking up from the checked file's
-   directory — always per file, also under `--changed`, so nested packages can
+   directory, always per file (including under `--changed`), so nested packages can
    carry their own limits. When both `.talanton.json` and `.pickcheck.json` exist in the same directory, `.talanton.json` wins and the scan emits a `note:` line.
 4. `--config <path>` replaces step 3
 
@@ -1823,16 +1813,14 @@ override of `null` turns it off for that language only.
 
 ## State
 
-Loop-guard counters live in `~/.pickforge/talanton/` (override with
-`TALANTON_HOME`, falling back to `PICKCHECK_HOME`), per the Pickforge
-local-storage policy. Existing user data is never moved, migrated, or deleted
-silently: when neither environment variable is set, if `~/.pickforge/talanton/`
-does not yet exist and `~/.pickforge/pickcheck/` already exists, the binary
-keeps using `~/.pickforge/pickcheck/`. Hook session state
-lives in its `sessions` directory (see Hook sessions). The time and the result
-of the last update lookup live in its `update-check.json`, next to the lock
-file `update-check.lock`. Nothing is ever
-written into the checked repository except by `init`.
+Loop-guard counters live in `~/.pickforge/talanton/` (overridden by `TALANTON_HOME`,
+falling back to `PICKCHECK_HOME`), following the Pickforge local-storage policy. Existing
+user data is never moved, migrated, or deleted silently: when neither environment variable
+is set, if `~/.pickforge/talanton/` does not exist and `~/.pickforge/pickcheck/` does, the
+binary keeps using `~/.pickforge/pickcheck/`. Hook session state lives in its `sessions`
+subdirectory (see Hook sessions). The timestamp and result of the last update check live
+in `update-check.json` beside `update-check.lock`. Nothing is written into the checked
+repository except by `init`.
 
 ## Golden fixtures
 

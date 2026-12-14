@@ -195,7 +195,10 @@ fn staging_is_removed_and_names_a_folder_it_cannot_write() {
     fs::write(&file, "").unwrap();
     let error = Staging::new(&file).err().unwrap().to_string();
     assert!(error.starts_with("cannot write "), "{error}");
-    assert!(error.ends_with("npm install --global @pickforge/talanton"));
+    #[cfg(windows)]
+    assert!(error.ends_with("irm https://pickforge.dev/talanton/install.ps1 | iex"));
+    #[cfg(not(windows))]
+    assert!(error.ends_with("curl -fsSL https://pickforge.dev/talanton/install.sh | sh"));
     let plain = dir.path().join("plain");
     fs::write(&plain, "").unwrap();
     let error = Staging::new(&plain).err().unwrap().to_string();
