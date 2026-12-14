@@ -6,8 +6,8 @@ Run the installation and verification steps rather than only listing commands.
 Pickforge Talanton was formerly named PickCheck (and before 0.3.0, `complexity-gate`).
 Existing `pickcheck` hooks, `.pickcheck.json` files, and `~/.pickforge/pickcheck/` state
 keep working during the `0.x` compatibility window. Never move or delete user data silently.
-If a pre-0.3.0 `complexity-gate` install exists, remove its hooks and package first as noted
-in [the README](README.md#historical-note-renamed-from-complexity-gate-030).
+If an older package exists, follow [the migration guide](README.md#migrate-an-old-npm-installation).
+Verify the native binary first. Leave package and hook removal to the user.
 
 ## Choose integrations
 

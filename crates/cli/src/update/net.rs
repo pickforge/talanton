@@ -1,6 +1,5 @@
-//! Downloads run through the system `curl`, the tool the npm installer's
-//! users already have. The transport is not trusted: the caller checks every
-//! download against the signed manifest.
+//! Downloads run through the system `curl`. The caller verifies every download
+//! against the signed manifest.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -12,7 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-const RELEASES: &str = "https://github.com/pickforge/pickcheck/releases";
+const RELEASES: &str = "https://github.com/pickforge/talanton/releases";
 
 /// Downloads at most `limit` bytes over HTTPS.
 pub(super) fn fetch(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>> {
@@ -21,7 +20,7 @@ pub(super) fn fetch(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>>
 
 /// On Windows the tool of the system directory, so a `curl` or `tar` earlier
 /// in `PATH`, such as the GNU tar of Git, is never picked.
-pub(super) fn system_tool(name: &str) -> OsString {
+pub(crate) fn system_tool(name: &str) -> OsString {
     if cfg!(windows)
         && let Some(root) = std::env::var_os("SystemRoot")
     {

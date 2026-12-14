@@ -6,7 +6,7 @@
 #   curl -fsSL https://pickforge.dev/talanton/install.sh | sh
 set -eu
 
-DEFAULT_RELEASE_BASE_URL="https://github.com/pickforge/pickcheck/releases"
+DEFAULT_RELEASE_BASE_URL="https://github.com/pickforge/talanton/releases"
 DEFAULT_PUBLIC_KEY="RWRnkKBrTv0B72xZ3csjZm6Lay5p+GIJInAMGP5zE4U51qZ6e2yJBEfT"
 
 die() {
@@ -23,6 +23,7 @@ Options:
   --bin-dir <dir>             Destination directory (default: $HOME/.local/bin)
   --release-base-url <url>    Override GitHub releases base URL
   --public-key <key>          Override minisign Ed25519 public key
+  --migrate                   Save old regular files in a separate directory before installing
   --require-signature         Fail if minisign is not installed
   -h, --help                  Show this help
 EOF
@@ -209,27 +210,81 @@ verify_binary_runs() {
   esac
 }
 
+# Validate both destinations before touching either one. A matching name alone
+# is not proof that this installer owns a file.
+check_destination() {
+  dest=$1
+  receipt="$bin_dir/.$(basename "$dest").install"
+  for file in "$dest" "$dest.prev" "$receipt"; do
+    if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+      die "preserving $file. Choose another --bin-dir. For legacy npm installs, verify the native copy before removing the old package"
+    fi
+  done
+  if [ "$migrate" = 1 ]; then return; fi
+  if [ ! -f "$dest" ] && [ ! -f "$dest.prev" ] && [ ! -f "$receipt" ]; then
+    return
+  fi
+  [ -f "$dest" ] && [ -f "$receipt" ] || die "unmanaged $dest. Review it, then use --migrate or another --bin-dir"
+  [ "$managed" = 1 ] || die "this release predates uninstall. Use another --bin-dir or --migrate"
+  current=$(sha256_file "$dest")
+  previous=-
+  if [ -f "$dest.prev" ]; then previous=$(sha256_file "$dest.prev"); fi
+  awk -v current="$current" -v previous="$previous" '
+    END {
+      valid = $3 == "-" || (length($3) == 64 && $3 ~ /^[0-9a-f]+$/)
+      exit !(NR == 1 && valid && $0 == "talanton-v1 " current " " $3 && (previous == "-" || previous == $3))
+    }
+  ' "$receipt" || die "preserving modified installation at $dest. Review $receipt before using --migrate"
+}
+
+# Only after explicit consent and both preflights. The new installation
+# never owns these originals, including any old backups and receipts.
+save_originals() {
+  saved=
+  for name in talanton pickcheck; do
+    for file in "$bin_dir/$name" "$bin_dir/$name.prev" "$bin_dir/.$name.install"; do
+      [ -f "$file" ] || continue
+      if [ -z "$saved" ]; then
+        saved=$(mktemp -d "$bin_dir/talanton-originals.XXXXXXXX")
+        printf 'Saving old files in %s\n' "$saved"
+      fi
+      mv "$file" "$saved/"
+    done
+  done
+}
+
 install_atomic() {
   src=$1
   dest=$2
-  dest_dir=$(dirname "$dest")
-  mkdir -p "$dest_dir"
-  staged="$dest_dir/.$(basename "$dest").install.$$"
-  cp "$src" "$staged"
-  chmod 0755 "$staged"
-  if [ -f "$dest" ] && [ ! -L "$dest" ]; then
-    cp "$dest" "$dest.prev" 2>/dev/null || true
-    chmod 0755 "$dest.prev" 2>/dev/null || true
+  name=$(basename "$dest")
+  previous=-
+  cp "$src" "$stage/$name"
+  chmod 0755 "$stage/$name"
+  if [ -f "$dest" ]; then
+    previous=$(sha256_file "$dest")
+    cp "$dest" "$stage/$name.prev"
+    mv "$stage/$name.prev" "$dest.prev"
   fi
-  mv "$staged" "$dest"
+  current=$(sha256_file "$stage/$name")
+  printf 'talanton-v1 %s %s\n' "$current" "$previous" > "$stage/.$name.install"
+  mv "$stage/$name" "$dest"
+  if [ "$managed" = 1 ]; then
+    mv "$stage/.$name.install" "$bin_dir/.$name.install"
+  fi
 }
 
 print_path_hint() {
   dir=$1
+  for name in talanton pickcheck; do
+    active=$(command -v "$name" || true)
+    if [ -n "$active" ] && [ "$active" != "$bin_dir/$name" ]; then
+      printf 'note: %s comes first on PATH. Verify %s/%s before removing any legacy npm package.\n' "$active" "$bin_dir" "$name" >&2
+    fi
+  done
   case ":${PATH:-}:" in
     *":$dir:"*) return 0 ;;
   esac
-  printf '\nAdd %s to your PATH:\n  export PATH="%s:$PATH"\n' "$dir" "$dir"
+  printf '\nAdd %s to your PATH.\n' "$dir"
 }
 
 resolve_asset() {
@@ -255,29 +310,33 @@ install_from_archive() {
   bin_dir=$4
   talanton_bin=$(find_binary "$unpack_dir" "$target" "talanton" || true)
   pickcheck_bin=$(find_binary "$unpack_dir" "$target" "pickcheck" || true)
-  if [ -n "$talanton_bin" ]; then
-    verify_binary_runs "$talanton_bin" "$version"
-    install_atomic "$talanton_bin" "$bin_dir/talanton"
-  elif [ -n "$pickcheck_bin" ]; then
-    verify_binary_runs "$pickcheck_bin" "$version"
-    install_atomic "$pickcheck_bin" "$bin_dir/talanton"
-  else
-    die "archive does not contain a talanton binary"
-  fi
-  if [ -n "$pickcheck_bin" ]; then
-    verify_binary_runs "$pickcheck_bin" "$version"
-    install_atomic "$pickcheck_bin" "$bin_dir/pickcheck"
-  else
-    ln -sf "talanton" "$bin_dir/pickcheck"
-  fi
+  [ -n "$talanton_bin$pickcheck_bin" ] || die "archive does not contain a talanton binary"
+  talanton_bin=${talanton_bin:-$pickcheck_bin}
+  pickcheck_bin=${pickcheck_bin:-$talanton_bin}
+  verify_binary_runs "$talanton_bin" "$version"
+  verify_binary_runs "$pickcheck_bin" "$version"
+  # Older updaters cannot refresh a receipt after replacing the executable.
+  managed=0
+  if "$talanton_bin" --help | grep -Eq '^[[:space:]]+uninstall[[:space:]]'; then managed=1; fi
+  mkdir -p "$bin_dir"
+  bin_dir=$(CDPATH='' cd -P "$bin_dir" && pwd)
+  case "$bin_dir/" in */node_modules/*) die "choose a standalone --bin-dir outside node_modules" ;; esac
+  check_destination "$bin_dir/talanton"
+  check_destination "$bin_dir/pickcheck"
+  stage=$(mktemp -d "$bin_dir/.talanton-install.XXXXXXXX")
+  trap 'rm -rf "$work" "$stage"' EXIT HUP INT TERM
+  if [ "$migrate" = 1 ]; then save_originals; fi
+  install_atomic "$talanton_bin" "$bin_dir/talanton"
+  install_atomic "$pickcheck_bin" "$bin_dir/pickcheck"
 }
 
-main() {
+parse_options() {
   req_version=${TALANTON_VERSION:-}
   bin_dir=${TALANTON_BIN_DIR:-${PICKCHECK_BIN_DIR:-$HOME/.local/bin}}
   base_url=${TALANTON_RELEASE_BASE_URL:-$DEFAULT_RELEASE_BASE_URL}
   pub_key=${TALANTON_PUBLIC_KEY:-$DEFAULT_PUBLIC_KEY}
   require_sig=${TALANTON_REQUIRE_SIGNATURE:-0}
+  migrate=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -285,6 +344,7 @@ main() {
       --bin-dir) shift; bin_dir=${1:-}; [ -n "$bin_dir" ] || die "--bin-dir needs a value" ;;
       --release-base-url) shift; base_url=${1:-}; [ -n "$base_url" ] || die "--release-base-url needs a value" ;;
       --public-key) shift; pub_key=${1:-}; [ -n "$pub_key" ] || die "--public-key needs a value" ;;
+      --migrate) migrate=1 ;;
       --require-signature) require_sig=1 ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option: $1" ;;
@@ -292,6 +352,12 @@ main() {
     shift
   done
 
+  case "$bin_dir" in /*) ;; *) die "--bin-dir must be absolute" ;; esac
+  case "$bin_dir/" in */node_modules/*) die "choose a standalone --bin-dir outside node_modules" ;; esac
+}
+
+main() {
+  parse_options "$@"
   target=$(detect_target)
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT HUP INT TERM

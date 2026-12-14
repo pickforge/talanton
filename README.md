@@ -70,16 +70,43 @@ Run `talanton setup --all` to apply the plan. For a subset, use
 
 ### Self-update and building from source
 
-Run `talanton update` to upgrade. Talanton checks for a newer release at most once a day
-and never installs one automatically.
+Run `talanton update --check` to check now. Run `talanton update` to upgrade.
+Release builds check at most once a day during normal use and never upgrade automatically.
+Hooks stay offline. The installer records each executable and its backup so the updater
+can refresh both commands without replacing unrelated files.
 
 To install the binary by hand, download your platform archive from
-[GitHub Releases](https://github.com/pickforge/pickcheck/releases), verify its checksum,
+[GitHub Releases](https://github.com/pickforge/talanton/releases), verify its checksum,
 and put `talanton` on `PATH`. To build from source:
 
 ```sh
-cargo install --git https://github.com/pickforge/pickcheck --package pickforge-talanton --locked
+cargo install --git https://github.com/pickforge/talanton --package pickforge-talanton --locked
 ```
+
+To bring an older standalone install under installer management, review both commands
+and their backups. Run the downloaded installer with `--migrate` or `-Migrate` on Windows.
+This moves the old regular files into a separate `talanton-originals.*` directory
+before installing. Keep that directory until you have verified the new commands.
+Symlinks still block installation. Use a different directory for a package-managed copy.
+
+### Migrate an old npm installation
+
+Install the native release in an empty directory. Set `TALANTON_BIN_DIR` if the default
+directory contains an old launcher. Verify the new executable by its full path.
+Check which copy runs with `command -v talanton` or `Get-Command talanton` on Windows.
+Only then remove the old global package with its original package manager.
+For example, use `npm uninstall -g @pickforge/pickcheck` only if you installed that package.
+Review any old agent plugins before enabling their replacements. Talanton never runs npm.
+
+### Uninstall
+
+Version 0.7.0 predates this command. Preview with `talanton uninstall --dry-run`.
+Run `talanton uninstall` to confirm, or use `--yes` in a script.
+Use the same directory overrides as setup. Passing `--home` removes only that home's
+integrations and keeps the installed commands.
+Talanton removes only recorded binaries, backups and unchanged integrations.
+It keeps modified plugins, unrelated hooks, project files, session data and PATH settings.
+Review any remaining custom hooks that still invoke Talanton.
 
 ## Quickstart
 
@@ -175,6 +202,7 @@ metric measures size only, not test quality.
 | `talanton init` | Writes the effective config to `.talanton.json` in the current directory; refuses to overwrite an existing file. |
 | `talanton doctor` | Prints the config chain and loaded grammars; `--coverage` lists unclassified syntax kinds. |
 | `talanton update` | Installs the latest release after checking its signature and expiry; `--check` only reports. Talanton never updates automatically. |
+| `talanton uninstall` | Preview with `--dry-run`. Confirm at the prompt or pass `--yes` in a script. |
 | `talanton setup` | Choose agents, preview changes with `--dry-run`, or configure every agent with `--all`. |
 
 ## Metrics
@@ -218,8 +246,7 @@ compatibility bridge archives published in the same `update.json`.
 
 Releases before 0.3.0 shipped under `complexity-gate` (`@pickforge/complexity-gate`,
 `.complexity-gate.json`, `~/.pickforge/complexity-gate/`). Pre-0.3.0 names are not read or
-migrated automatically. Remove leftover `complexity-gate` hook entries and packages before
-installing Talanton.
+migrated automatically. Review legacy hooks and packages before enabling a replacement.
 
 ## Configuration
 

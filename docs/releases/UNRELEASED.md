@@ -3,6 +3,10 @@
 Run `talanton setup` to configure Claude Code, Codex, Cursor, Grok, Pi, OMP, or OpenCode 2.
 Preview changes with `talanton setup --all --dry-run`. The binary includes the adapters.
 
+Preview removal with `talanton uninstall --dry-run`. The standalone installers record
+the files they manage. Updates refresh both commands. Uninstall keeps personal data,
+edited plugins and unrelated hooks. Legacy npm packages require explicit migration.
+
 # Pickforge Talanton 0.7.0
 
 PickCheck adopts Pickforge Studio Brand v3 ("Marble and Ember") and becomes

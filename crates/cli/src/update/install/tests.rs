@@ -99,6 +99,16 @@ fn unpack_preserves_invoked_alias_in_dual_binary_archive() {
 }
 
 #[test]
+fn windows_zip_prefers_the_invoked_command_at_the_archive_root() {
+    let dir = Path::new("unpacked");
+    for (program, other) in [("talanton", "pickcheck"), ("pickcheck", "talanton")] {
+        let paths = unpack_candidates(dir, "win", true, program);
+        assert_eq!(paths[0], dir.join(format!("{program}.exe")));
+        assert_eq!(paths[3], dir.join(format!("{other}.exe")));
+    }
+}
+
+#[test]
 fn unpack_refuses_an_archive_without_the_binary() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("README.md"), "text").unwrap();
@@ -170,9 +180,7 @@ fn swap_with_rollback_preserves_earlier_prev_on_failure() {
     // leaving no leftover `.bak` file behind.
     let staging = Staging::new(dir.path()).unwrap();
     let missing = staging.path().join("missing");
-    assert!(
-        swap_with_rollback(&binary, &missing, &previous, 1, Duration::from_millis(1)).is_err()
-    );
+    assert!(swap_with_rollback(&binary, &missing, &previous, 1, Duration::from_millis(1)).is_err());
     assert_eq!(fs::read_to_string(&binary).unwrap(), "v2");
     assert_eq!(fs::read_to_string(&previous).unwrap(), "v1");
     assert!(!backup.exists());
@@ -191,14 +199,6 @@ fn staging_is_removed_and_names_a_folder_it_cannot_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = Staging::new(dir.path()).unwrap().path().to_owned();
     assert!(!path.exists());
-    let file = dir.path().join("node_modules");
-    fs::write(&file, "").unwrap();
-    let error = Staging::new(&file).err().unwrap().to_string();
-    assert!(error.starts_with("cannot write "), "{error}");
-    #[cfg(windows)]
-    assert!(error.ends_with("irm https://pickforge.dev/talanton/install.ps1 | iex"));
-    #[cfg(not(windows))]
-    assert!(error.ends_with("curl -fsSL https://pickforge.dev/talanton/install.sh | sh"));
     let plain = dir.path().join("plain");
     fs::write(&plain, "").unwrap();
     let error = Staging::new(&plain).err().unwrap().to_string();
@@ -206,7 +206,7 @@ fn staging_is_removed_and_names_a_folder_it_cannot_write() {
 }
 
 #[test]
-fn outcome_is_one_line_plus_a_note_for_npm() {
+fn outcome_is_one_line() {
     assert_eq!(
         Outcome::Current(version("0.5.2")).line("talanton"),
         "talanton 0.5.2 is up to date"
@@ -224,10 +224,24 @@ fn outcome_is_one_line_plus_a_note_for_npm() {
         updated("bin/pickcheck.prev").line("pickcheck"),
         "updated pickcheck 0.5.0 to 9.9.9; the previous binary is bin/pickcheck.prev"
     );
-    let npm = updated("lib/node_modules/@pickforge/pickcheck/vendor/pickcheck.prev");
-    assert!(npm.line("talanton").ends_with(
-        "\nnote: this binary belongs to an npm package; a reinstall of that package restores the version it pins"
-    ));
+}
+
+#[test]
+fn npm_migration_is_explicit_and_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir
+        .path()
+        .join("lib/node_modules/@pickforge/pickcheck/vendor/pickcheck");
+    let server = Server::new();
+    let fetch = |url: &str, limit: u64, _: Duration| server.fetch(url, limit);
+    let error = install(&context(&fetch, "0.5.0"), &binary, &dir.path().join("lock")).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("pickforge.dev/talanton/install.")
+    );
+    assert_eq!(server.requests(), 0);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -443,5 +457,67 @@ mod unix {
             format!("cannot write {}", folder.display())
         );
         assert_eq!(fs::read_to_string(&binary).unwrap(), "old");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn managed_update_rotates_both_records_and_keeps_modified_aliases() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let staging = Staging::new(dir.path()).unwrap();
+    let binary = dir.path().join("talanton");
+    let new = staging.path().join("talanton");
+    let alias = dir.path().join("pickcheck");
+    for name in ["talanton", "pickcheck"] {
+        let installed = dir.path().join(name);
+        fs::write(&installed, "old").unwrap();
+        fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            dir.path().join(format!(".{name}.install")),
+            format!("talanton-v1 {} -\n", native::hash(b"old")),
+        )
+        .unwrap();
+        fs::write(
+            staging.path().join(name),
+            format!("#!/bin/sh\necho '{name} 9.9.9'\n"),
+        )
+        .unwrap();
+    }
+    install_pair(&binary, &new, staging.path(), &version("9.9.9"), true).unwrap();
+    for path in [&binary, &alias] {
+        assert_eq!(version_of(path).unwrap(), Some(version("9.9.9")));
+        let saved = Receipt::check(path).unwrap().unwrap();
+        assert_eq!(saved.previous, native::hash(b"old"));
+    }
+    fs::write(&alias, "user wrapper").unwrap();
+    fs::write(&new, "newer").unwrap();
+    let backup = native::backup(&binary);
+    fs::write(&backup, "user backup").unwrap();
+    let err = install_pair(&binary, &new, staging.path(), &version("10.0.0"), true).unwrap_err();
+    assert!(err.to_string().contains("unrecognized backup"));
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "user backup");
+    assert_eq!(version_of(&binary).unwrap(), Some(version("9.9.9")));
+    fs::write(&backup, "old").unwrap();
+    install_pair(&binary, &new, staging.path(), &version("10.0.0"), true).unwrap();
+    assert_eq!(fs::read_to_string(&alias).unwrap(), "user wrapper");
+    assert_eq!(fs::read_to_string(&binary).unwrap(), "newer");
+}
+
+#[test]
+fn manual_updates_keep_unrecorded_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("talanton");
+    let old = native::backup(&binary);
+    fs::write(&old, "personal backup").unwrap();
+    fs::write(&binary, "one").unwrap();
+    for (current, next) in [("one", "two"), ("two", "three")] {
+        let staging = Staging::new(dir.path()).unwrap();
+        let new = staging.path().join("new");
+        fs::write(&new, next).unwrap();
+        let prev = install_pair(&binary, &new, staging.path(), &version("0.7.1"), false).unwrap();
+        assert_eq!(fs::read_to_string(prev).unwrap(), current);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "personal backup");
+        assert_eq!(fs::read_to_string(&binary).unwrap(), next);
     }
 }

@@ -131,7 +131,7 @@ fn latest_offers_the_build_of_a_newer_signed_release() {
         *server.asked.borrow(),
         [
             MANIFEST_URL,
-            "https://github.com/pickforge/pickcheck/releases/download/v9.9.9/update.json.minisig"
+            "https://github.com/pickforge/talanton/releases/download/v9.9.9/update.json.minisig"
         ]
     );
 }
