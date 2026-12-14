@@ -2642,3 +2642,159 @@ fn talanton_primary_binary_and_pickcheck_alias_share_cli_and_keep_hooks_silent()
         String::from_utf8_lossy(&hook.stderr)
     );
 }
+
+fn setup(home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_talanton"))
+        .arg("setup")
+        .arg("--home")
+        .arg(home)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn setup_previews_then_installs_local_integrations_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("test home");
+    let preview = setup(&home, &["--all", "--dry-run"]);
+    assert!(preview.status.success());
+    assert!(!home.exists());
+    assert_eq!(String::from_utf8_lossy(&preview.stdout).lines().count(), 7);
+
+    let claude = home.join(".claude/settings.json");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(
+        &claude,
+        r#"{"custom":42,"hooks":{"Stop":[{"hooks":[{"command":"other"}]}]}}"#,
+    )
+    .unwrap();
+    let result = setup(&home, &["--all"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(!home.join(".grok").exists());
+    let settings = fs::read_to_string(&claude).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(json["custom"], 42);
+    assert_eq!(json["hooks"]["Stop"][0]["hooks"][0]["command"], "other");
+    assert_eq!(
+        json["hooks"]["Stop"][1]["hooks"][0]["command"],
+        "talanton hook claude"
+    );
+    assert!(
+        fs::read_to_string(home.join(".codex/hooks.json"))
+            .unwrap()
+            .contains("apply_patch")
+    );
+    assert!(
+        fs::read_to_string(home.join(".cursor/hooks.json"))
+            .unwrap()
+            .contains("afterFileEdit")
+    );
+    for plugin in [
+        ".pi/agent/extensions/talanton.ts",
+        ".omp/agent/extensions/talanton.ts",
+        ".config/opencode/plugins/talanton.js",
+    ] {
+        let adapter = fs::read_to_string(home.join(plugin)).unwrap();
+        assert!(adapter.contains("execFile(\"talanton\""));
+        assert!(!adapter.contains("npm"));
+    }
+    let again = setup(&home, &["--all"]);
+    assert!(again.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout)
+            .matches("already configured")
+            .count(),
+        6
+    );
+    assert_eq!(fs::read_to_string(claude).unwrap(), settings);
+}
+
+#[test]
+fn setup_selects_only_requested_agents_and_keeps_legacy_hooks() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let path = home.join(".grok/hooks/pickcheck.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let legacy = r#"{"hooks":{"PostToolUse":[{"hooks":[{"command":"pickcheck hook grok"}]}],"Stop":[{"hooks":[{"command":"pickcheck hook grok"}]}]}}"#;
+    fs::write(&path, legacy).unwrap();
+    assert!(setup(home, &["--harness", "grok"]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+    assert!(!path.with_file_name("talanton.json").exists());
+    assert!(!home.join(".claude").exists());
+    assert!(!setup(home, &[]).status.success());
+
+    let home = &temp.path().join("fresh");
+    let selected = setup(home, &["--harness", "claude,codex,claude"]);
+    assert!(selected.status.success());
+    assert!(home.join(".claude/settings.json").is_file());
+    assert!(home.join(".codex/hooks.json").is_file());
+    assert!(!home.join(".cursor").exists());
+}
+
+#[test]
+fn setup_rejects_invalid_settings_and_unowned_extensions_before_writing() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let codex = home.join(".codex/hooks.json");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    for text in [
+        "{",
+        "[]",
+        r#"{"hooks":null}"#,
+        r#"{"hooks":{"Stop":{}}}"#,
+        r#"{"hooks":{"Stop":[]},"hooks":{}}"#,
+    ] {
+        fs::write(&codex, text).unwrap();
+        assert!(!setup(home, &["--all"]).status.success());
+        assert!(!home.join(".claude").exists());
+        assert_eq!(fs::read_to_string(&codex).unwrap(), text);
+    }
+    let file = home.join(".pi/agent/extensions/talanton.ts");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "custom plugin").unwrap();
+    assert!(!setup(home, &["--harness", "claude,pi"]).status.success());
+    assert!(!home.join(".claude").exists());
+    assert_eq!(fs::read_to_string(file).unwrap(), "custom plugin");
+    let settings = home.join(".omp/plugins/package.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"dependencies":{"@pickforge/pickcheck":"0.15.0"}}"#,
+    )
+    .unwrap();
+    assert!(!setup(home, &["--harness", "omp"]).status.success());
+    assert!(!home.join(".omp/agent/extensions").exists());
+}
+
+#[test]
+fn setup_keeps_one_grok_gate_when_adding_claude_after_cursor() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let grok = home.join(".grok/hooks/talanton.json");
+    assert!(setup(home, &["--harness", "cursor,grok"]).status.success());
+    let initial = fs::read_to_string(&grok).unwrap();
+    assert!(initial.contains("talanton hook grok"));
+    assert!(setup(home, &["--all", "--dry-run"]).status.success());
+    assert_eq!(fs::read_to_string(&grok).unwrap(), initial);
+    assert!(setup(home, &["--all"]).status.success());
+    assert!(
+        !fs::read_to_string(&grok)
+            .unwrap()
+            .contains("talanton hook grok")
+    );
+    assert!(
+        fs::read_to_string(home.join(".claude/settings.json"))
+            .unwrap()
+            .contains("talanton hook claude")
+    );
+    // Re-enable Grok after a user resets Claude, then select both again.
+    fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+    assert!(setup(home, &["--harness", "grok"]).status.success());
+    assert!(
+        fs::read_to_string(&grok)
+            .unwrap()
+            .contains("talanton hook grok")
+    );
+    assert!(setup(home, &["--all"]).status.success());
+}

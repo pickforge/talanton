@@ -153,7 +153,11 @@ fn post_tool_event(harness: Harness, event: &str) -> bool {
 
 fn post_tool(harness: Harness, tool: Option<&str>) -> bool {
     match harness {
-        Harness::Claude => matches!(tool, Some("Edit" | "Write" | "MultiEdit")),
+        // Grok reuses Claude's Edit matcher but sends its native tool name.
+        Harness::Claude => matches!(
+            tool,
+            Some("Edit" | "Write" | "MultiEdit" | "search_replace")
+        ),
         Harness::Codex => matches!(tool, Some("apply_patch" | "Edit" | "Write")),
         Harness::Cursor | Harness::Grok => matches!(
             tool,
@@ -1114,6 +1118,12 @@ mod tests {
         .expect("both event-name keys");
         assert_eq!(input.hook_event_name, "Stop");
         assert_eq!(input.session_id, "s");
+        let edit: HookInput = serde_json::from_str(
+            r#"{"hook_event_name":"PostToolUse","hookEventName":"post_tool_use","toolName":"search_replace","toolInput":{"path":"a.rs"}}"#,
+        ).unwrap();
+        assert!(
+            matches!(classify(Harness::Claude, &edit), Event::File(path) if path == Path::new("a.rs"))
+        );
     }
 
     #[test]

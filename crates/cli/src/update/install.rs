@@ -19,7 +19,10 @@ use super::{
     Asset, Context, DOWNLOAD_TIMEOUT, DOWNLOAD_URL, from_source_message, latest, net, now,
 };
 
-const NPM_HINT: &str = "npm install --global @pickforge/talanton";
+#[cfg(windows)]
+const INSTALL_HINT: &str = "irm https://pickforge.dev/talanton/install.ps1 | iex";
+#[cfg(not(windows))]
+const INSTALL_HINT: &str = "curl -fsSL https://pickforge.dev/talanton/install.sh | sh";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_VERSION_STDOUT_BYTES: u64 = 1024;
@@ -157,7 +160,7 @@ impl Drop for Staging {
 fn cannot_write(dir: &Path) -> anyhow::Error {
     if in_node_modules(dir) {
         anyhow!(
-            "cannot write {}; update the npm package instead: {NPM_HINT}",
+            "cannot write {}. Install standalone Talanton with {INSTALL_HINT}",
             dir.display()
         )
     } else {

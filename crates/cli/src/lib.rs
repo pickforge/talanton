@@ -6,6 +6,7 @@ mod hooks;
 mod report;
 mod sarif;
 mod session;
+mod setup;
 mod style;
 mod update;
 
@@ -26,7 +27,11 @@ use pickforge_talanton_core::{
 use serde::Serialize;
 
 #[derive(Parser)]
-#[command(name = "talanton", version)]
+#[command(
+    name = "talanton",
+    about = "Local function complexity gate for coding agents",
+    version
+)]
 struct Cli {
     /// Control ANSI color output on interactive text streams.
     #[arg(long, value_enum, global = true, default_value = "auto")]
@@ -37,21 +42,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Measure function complexity in files, directories, or a Git diff.
     Check {
+        /// Check only functions touched by the working-tree diff against HEAD plus untracked files.
         #[arg(long)]
         changed: bool,
+        /// Check functions changed since the merge base of REF and HEAD.
         #[arg(long, value_name = "REF")]
         base: Option<String>,
+        /// Comma-separated baseline statuses that fail the check (new, worsened, unmatched, improved, unchanged).
         #[arg(long, value_name = "STATUSES", requires = "base")]
         fail_on: Option<String>,
+        /// Print one line per violation; with --changed or --base, requires explicit file paths.
         #[arg(long, conflicts_with = "summary")]
         verbose: bool,
+        /// Print compact totals and up to 20 failing or unverified paths.
         #[arg(long, conflicts_with = "verbose")]
         summary: bool,
+        /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         format: CheckFormat,
+        /// Explicit config file path (replaces repository config lookup).
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Files or directories to check.
         paths: Vec<PathBuf>,
     },
     /// Show where each unit's cognitive score comes from.
@@ -59,37 +73,51 @@ enum Command {
         /// `<file>` or `<file>:<line>`.
         #[arg(value_name = "FILE[:LINE]")]
         target: String,
+        /// Explain every unit with this reported name.
         #[arg(long, value_name = "NAME")]
         function: Option<String>,
+        /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
+        /// Explicit config file path (replaces repository config lookup).
         #[arg(long)]
         config: Option<PathBuf>,
     },
     /// Measure test lines against source lines.
     Tests {
+        /// Compare the test ratio against the merge base of REF and HEAD.
         #[arg(long, value_name = "REF")]
         base: Option<String>,
+        /// Comma-separated baseline statuses that fail the check (new, worsened, improved, unchanged).
         #[arg(long, value_name = "STATUSES", requires = "base")]
         fail_on: Option<String>,
+        /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
+        /// Explicit config file path (replaces repository config lookup).
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Directory to measure (defaults to repository root, or cwd outside Git).
         path: Option<PathBuf>,
     },
+    /// Configure coding agents using the installed Talanton binary.
+    Setup(setup::Options),
+    /// Run as a native coding-agent hook, reading event JSON from stdin.
     Hook {
         #[command(subcommand)]
         harness: Harness,
     },
+    /// Write the effective config to .talanton.json in the current directory.
     Init,
+    /// Print binary version, config chain, state directory, update status, and loaded grammars.
     Doctor {
+        /// List control-flow-like grammar node kinds not classified by language tables.
         #[arg(long)]
         coverage: bool,
     },
-    /// Install the latest release. Talanton never updates without this command.
+    /// Install the latest signed release. Talanton never updates automatically.
     Update {
-        /// Only report whether a newer release exists.
+        /// Report whether a newer release exists without installing.
         #[arg(long)]
         check: bool,
     },
@@ -106,7 +134,10 @@ impl Command {
                 Some(*format == Format::Text)
             }
             Command::Init => Some(true),
-            Command::Hook { .. } | Command::Doctor { .. } | Command::Update { .. } => None,
+            Command::Setup(_)
+            | Command::Hook { .. }
+            | Command::Doctor { .. }
+            | Command::Update { .. } => None,
         }
     }
 
@@ -309,6 +340,7 @@ fn run(cli: Cli, program: &'static str, structured: bool) -> Result<u8> {
             config.as_deref(),
             stdout_palette,
         ),
+        Command::Setup(options) => setup::run(options),
         Command::Hook { harness } => hooks::run(
             match harness {
                 Harness::Claude => hooks::Harness::Claude,
