@@ -2800,6 +2800,35 @@ fn setup_keeps_one_grok_gate_when_adding_claude_after_cursor() {
 }
 
 #[test]
+fn uninstall_keeps_ambiguous_hooks_and_edited_agent_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let grok = home.join(".grok/hooks/talanton.json");
+    fs::create_dir_all(grok.parent().unwrap()).unwrap();
+    fs::write(&grok, r#"{"hooks":{"PostToolUse":[],"Stop":[]}}"#).unwrap();
+    assert!(setup(home, &["--harness", "grok,cursor"]).status.success());
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&grok).unwrap()).unwrap();
+    let entries = config["hooks"]["Stop"].as_array_mut().unwrap();
+    entries.push(entries[0].clone());
+    config["hooks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("PostToolUse");
+    let edited = config.to_string();
+    fs::write(&grok, &edited).unwrap();
+    let cursor = home.join(".cursor/hooks.json");
+    fs::write(&cursor, "unfinished edit").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_talanton"))
+        .args(["uninstall", "--yes", "--home"])
+        .arg(home)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read_to_string(grok).unwrap(), edited);
+    assert_eq!(fs::read_to_string(cursor).unwrap(), "unfinished edit");
+}
+
+#[test]
 fn uninstall_preserves_user_hooks_edits_and_state_across_all_agents() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();

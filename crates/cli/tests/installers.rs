@@ -413,6 +413,24 @@ fn standalone_uninstall_only_removes_recorded_binaries_and_backups() {
             .output()
             .unwrap()
     };
+    // A manual replacement of the running executable must protect the entire pair.
+    let receipt = root.join(format!(".talanton{}.install", std::env::consts::EXE_SUFFIX));
+    let original = fs::read(&receipt).unwrap();
+    fs::write(&receipt, "talanton-v1 truncated").unwrap();
+    let invalid = run("--yes");
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid installation record"));
+    assert!(bin.exists() && alias_prev.exists());
+    fs::write(
+        &receipt,
+        format!("talanton-v1 {} -\n", sha256_hex(b"other")),
+    )
+    .unwrap();
+    let protected = run("--yes");
+    assert!(protected.status.success(), "{protected:?}");
+    assert!(bin.exists() && alias_prev.exists() && receipt.exists());
+    fs::write(&receipt, original).unwrap();
+
     let preview = run("--dry-run");
     assert!(preview.status.success(), "{preview:?}");
     assert!(alias_prev.exists());

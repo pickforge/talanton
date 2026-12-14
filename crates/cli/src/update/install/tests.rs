@@ -99,6 +99,16 @@ fn unpack_preserves_invoked_alias_in_dual_binary_archive() {
 }
 
 #[test]
+fn windows_zip_prefers_the_invoked_command_at_the_archive_root() {
+    let dir = Path::new("unpacked");
+    for (program, other) in [("talanton", "pickcheck"), ("pickcheck", "talanton")] {
+        let paths = unpack_candidates(dir, "win", true, program);
+        assert_eq!(paths[0], dir.join(format!("{program}.exe")));
+        assert_eq!(paths[3], dir.join(format!("{other}.exe")));
+    }
+}
+
+#[test]
 fn unpack_refuses_an_archive_without_the_binary() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("README.md"), "text").unwrap();
@@ -482,6 +492,13 @@ fn managed_update_rotates_both_records_and_keeps_modified_aliases() {
     }
     fs::write(&alias, "user wrapper").unwrap();
     fs::write(&new, "newer").unwrap();
+    let backup = native::backup(&binary);
+    fs::write(&backup, "user backup").unwrap();
+    let err = install_pair(&binary, &new, staging.path(), &version("10.0.0"), true).unwrap_err();
+    assert!(err.to_string().contains("unrecognized backup"));
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "user backup");
+    assert_eq!(version_of(&binary).unwrap(), Some(version("9.9.9")));
+    fs::write(&backup, "old").unwrap();
     install_pair(&binary, &new, staging.path(), &version("10.0.0"), true).unwrap();
     assert_eq!(fs::read_to_string(&alias).unwrap(), "user wrapper");
     assert_eq!(fs::read_to_string(&binary).unwrap(), "newer");
