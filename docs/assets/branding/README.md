@@ -25,5 +25,5 @@ geometry so GitHub renders it identically without host font fallbacks.
 
 - **Canvas:** `#0A0A0B` (ground), full-bleed plates with no card borders or gradients.
 - **Marble:** `#E9E6DF` (statues, dithered marks, and annotated proof sheet); `#F2F2F3` (primary ink); `#8B8B93` (secondary ink).
-- **Ember:** `#FF7A1A`, used at one point per image (the portrait dot in the hero and OG plates, Athena's rim plus `needs you` in the diptych, and the Lasca dot in the colophon).
+- **Ember:** `#FF7A1A`, used at one point per image (the check mark in the hero and OG plates, Athena's rim plus `needs you` in the diptych, and the Lasca dot in the colophon).
 - **Bust dither pitch:** `3u` square dot pitch (`shape-rendering="crispEdges"`), vector horizontal run-length paths.
