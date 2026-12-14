@@ -30,6 +30,6 @@ M259 220 c-12 -15 -32 -21 -58 -17 -45 7 -82 -12 -91 -46 -6 -24 10 -51 36
 -57 l5 -1 -1 4 c-7 32 16 54 60 57 8 0 17 2 20 3 29 8 44 35 35 59 l-2 3 -4
 -5z M203 139 c-16 -3 -28 -14 -35 -32 -3 -10 -7 -16 -14 -24 l-5 -5 4 -1 c16
 -2 37 7 47 20 6 8 6 10 11 24 2 6 5 13 6 15 l2 4 -6 0 c-3 0 -7 -1 -10 -1z"/>
-  <circle cx="50" cy="51.5" r="7.5" fill="#0A0A0B"/>
-  <circle cx="50" cy="51.5" r="4.75" fill="#FF7A1A"/>
+  <circle cx="49.5" cy="50.75" r="10" fill="#0A0A0B"/>
+  <path transform="translate(49.5 50.75) scale(0.625 0.625)" fill="none" stroke="#FF7A1A" stroke-width="5.1" stroke-linecap="round" stroke-linejoin="round" d="M-9 0-3 6.2 9-6.5"/>
 </svg>

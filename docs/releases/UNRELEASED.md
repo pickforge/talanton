@@ -16,7 +16,7 @@ hardened signed self-updates, eight new languages, and compatibility aliases for
 
 ## Changes
 
-- Athena now appears on release pages, app icons, browser tabs and social cards.
+- Athena with an orange check mark now appears on release pages, app icons, browser tabs and social cards.
 
 - Adopted Pickforge Studio Brand v3 (frameless `#0A0A0B` monograph plates with outlined
   typography, 1-bit Bayer 4×4 Athena bust and portrait seals, and the studio colophon footer)
