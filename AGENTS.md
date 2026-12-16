@@ -5,3 +5,5 @@ Do not lower metric limits, coverage floors or clippy thresholds to get green. C
 `--changed` uses Git diff post-images plus untracked files, resolved against the repo root. Do not walk the current directory or let `.gitignore` filter that set. Classify syntax by tree-sitter node kinds and fields, never text prefixes or operator substrings.
 
 Loop-guard state lives in `~/.pickforge/talanton/` (falling back untouched to an existing `~/.pickforge/pickcheck/` when `~/.pickforge/talanton/` does not exist yet); `TALANTON_HOME` (falling back to `PICKCHECK_HOME`) overrides it. A workspace version bump also needs the exact `pickforge-talanton-core` dependency pin in `crates/cli/Cargo.toml` and the pinned default `version` in `action.yml`.
+
+Before you change code or review a change, read `.agents/lessons/core.md` and follow its routing. Capture verified lessons after review and again after merge.
