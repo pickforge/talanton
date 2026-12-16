@@ -261,6 +261,147 @@ mod unix {
             String::from_utf8_lossy(&pinned.stderr)
         );
     }
+
+    #[test]
+    fn install_sh_renders_adaptive_signature_across_40_80_and_120_cols() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let (base_url, pub_key) = build_fixture(dir.path(), "9.9.9", now + 3600);
+        let script = repo_root().join("scripts/install.sh");
+        let helper = r#"
+import os, pty, select, subprocess, sys
+cols = sys.argv[1]
+script_path = sys.argv[2]
+args = sys.argv[3:]
+m, s = pty.openpty()
+env = dict(os.environ)
+env["COLUMNS"] = cols
+env["NO_COLOR"] = "1"
+env.pop("CI", None)
+with open(script_path, "rb") as fin:
+    p = subprocess.Popen(
+        ["/bin/sh", "-s", "--"] + args,
+        stdin=fin,
+        stdout=s,
+        stderr=s,
+        env=env,
+        close_fds=True,
+    )
+os.close(s)
+buf = bytearray()
+while True:
+    r, _, _ = select.select([m], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(m, 4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        except OSError:
+            break
+    elif p.poll() is not None:
+        break
+os.close(m)
+sys.stdout.buffer.write(buf)
+sys.exit(p.wait())
+"#;
+        for cols in [40usize, 80, 120] {
+            let bin_dir = dir.path().join(format!("bin-{cols}"));
+            let mut cmd = Command::new("python3");
+            cmd.args(["-c", helper, &cols.to_string()])
+                .arg(&script)
+                .args(["--bin-dir", bin_dir.to_str().unwrap()])
+                .args(["--release-base-url", &base_url]);
+            if let Some(key) = &pub_key {
+                cmd.args(["--public-key", key, "--require-signature"]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "piped PTY install at {cols} cols failed: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains("Pickforge"), "missing signature at {cols} cols:\n{text}");
+            assert!(text.contains("[1/4] Checking release"), "missing stage at {cols} cols:\n{text}");
+            assert!(text.contains("Next: talanton setup"), "missing next command at {cols} cols:\n{text}");
+            assert!(!text.contains('\x1b'), "NO_COLOR must suppress ANSI:\n{text}");
+            // Wide ASCII banner only appears at >= 80 cols; 40 cols stays narrow/one-line.
+            if cols >= 80 {
+                assert!(text.contains("/_  __/"), "expected wide ASCII at {cols} cols:\n{text}");
+            } else {
+                assert!(!text.contains("/_  __/"), "wide ASCII must not render at {cols} cols:\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn talanton_first_interactive_launch_prints_signature_once_and_skips_alias_and_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let talanton_bin = env!("CARGO_BIN_EXE_talanton");
+        let pickcheck_bin = env!("CARGO_BIN_EXE_pickcheck");
+        let pty_run = r#"
+import os, pty, select, subprocess, sys
+m, s = pty.openpty()
+env = dict(os.environ)
+env["COLUMNS"] = "80"
+env["NO_COLOR"] = "1"
+env.pop("CI", None)
+p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=s, env=env, close_fds=True)
+os.close(s)
+err = bytearray()
+while True:
+    r, _, _ = select.select([m], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(m, 4096)
+            if not chunk:
+                break
+            err.extend(chunk)
+        except OSError:
+            break
+    elif p.poll() is not None:
+        break
+os.close(m)
+out = p.stdout.read()
+sys.stdout.buffer.write(out)
+sys.stderr.buffer.write(err)
+sys.exit(p.wait())
+"#;
+        let run = |bin: &str, args: &[&str]| {
+            Command::new("python3")
+                .args(["-c", pty_run, bin])
+                .args(args)
+                .env("TALANTON_HOME", &state)
+                .output()
+                .unwrap()
+        };
+
+        // Alias and JSON structured runs never claim or print first launch.
+        let alias = run(pickcheck_bin, &["--version"]);
+        assert!(alias.status.success());
+        assert!(!String::from_utf8_lossy(&alias.stderr).contains("Pickforge"));
+        let json = run(talanton_bin, &["check", "--format", "json", dir.path().to_str().unwrap()]);
+        assert!(json.status.success());
+        assert!(!String::from_utf8_lossy(&json.stderr).contains("Pickforge"));
+        assert!(!state.join("first-launch-seen").exists());
+
+        // First interactive talanton run prints the signature once on stderr and records state.
+        let first = run(talanton_bin, &["doctor"]);
+        assert!(first.status.success());
+        let first_err = String::from_utf8_lossy(&first.stderr);
+        assert!(first_err.contains("Pickforge"), "expected signature on first launch:\n{first_err}");
+        assert!(state.join("first-launch-seen").exists());
+
+        // Repeat interactive run stays compact.
+        let second = run(talanton_bin, &["doctor"]);
+        assert!(second.status.success());
+        assert!(!String::from_utf8_lossy(&second.stderr).contains("Pickforge"));
+    }
 }
 
 #[cfg(windows)]
