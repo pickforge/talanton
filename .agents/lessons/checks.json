@@ -1,0 +1,10 @@
+[
+  {
+    "id": "corpus-child-env",
+    "level": "WARN",
+    "title": "Set the corpus environment on the child command",
+    "files": "^crates/core/tests/corpus[.]rs$",
+    "pattern": "(^|[^a-zA-Z0-9_])env::(set_var|remove_var)\\s*\\(",
+    "lesson": "corpus.md#corpus-and-robustness"
+  }
+]
