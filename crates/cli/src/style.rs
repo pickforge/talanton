@@ -1,4 +1,4 @@
-//! Marble and Ember (brand v3.2) terminal styling backed by `pickforge-cli-ui`.
+//! Marble and Ember (brand v3.3) terminal styling backed by `pickforge-cli-ui`.
 //!
 //! Under the default `--color auto`, styling applies only to interactive TTY
 //! text output (non-TTY streams, `TERM=dumb`, and `NO_COLOR` stay plain).
@@ -80,7 +80,7 @@ mod tests {
 
     const EMBER: &str = "\x1b[1;38;2;255;122;26m";
     const MARBLE: &str = "\x1b[38;2;233;230;223m";
-    const MUTED: &str = "\x1b[38;2;139;139;147m";
+    const MUTED: &str = "\x1b[38;2;189;182;177m";
     const RESET: &str = "\x1b[0m";
 
     fn resolve(
