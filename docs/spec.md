@@ -746,10 +746,10 @@ talanton --version
 
 ### Terminal styling (`--color`)
 
-Text output uses the shared Marble and Ember v3.2 palette from `pickforge-cli-ui`
+Text output uses the shared Marble and Ember v3.3 palette from `pickforge-cli-ui`
 when writing to an interactive terminal: ember (`#FF7A1A`) on `FAIL` labels,
 over-limit `explain` verdicts, and `error:` prefixes; marble (`#E9E6DF`) on `PASS`
-labels and the `doctor` header; and muted (`#8B8B93`) on `WARN`, `UNVERIFIED`,
+labels and the `doctor` header; and muted (`#BDB6B1`) on `WARN`, `UNVERIFIED`,
 `DETAILS` / `EXPLAIN` hints, `nesting` labels, `base` summary lines, `doctor`
 labels, and `note:` lines. Stripping ANSI SGR sequences always produces the exact
 plain text output.
