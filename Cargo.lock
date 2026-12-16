@@ -427,7 +427,7 @@ source = "git+https://github.com/pickforge/pickforge-platform.git?rev=c4a883edee
 
 [[package]]
 name = "pickforge-talanton"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "pickforge-talanton-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "dirs",
