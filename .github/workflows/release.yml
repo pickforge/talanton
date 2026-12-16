@@ -376,7 +376,8 @@ jobs:
         run: |
           printf '<img src="https://raw.githubusercontent.com/%s/%s/docs/assets/branding/talanton-portrait.png" width="128" height="128" alt="">\n\n' \
             "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.txt"
-          printf '%s\n' "$ANNOUNCEMENT_BODY" >> "$RUNNER_TEMP/notes.txt"
+          cat docs/releases/UNRELEASED.md >> "$RUNNER_TEMP/notes.txt"
+          printf '\n%s\n' "$ANNOUNCEMENT_BODY" >> "$RUNNER_TEMP/notes.txt"
 
           gh release create "${{ needs.plan.outputs.tag }}" --draft --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
