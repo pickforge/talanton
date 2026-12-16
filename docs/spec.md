@@ -746,12 +746,21 @@ talanton --version
 
 ### Terminal styling (`--color`)
 
-Text output uses the Marble and Ember palette when writing to an interactive
-terminal: ember (`#FF7A1A`) on `FAIL` labels, over-limit `explain` verdicts,
-and `error:` prefixes; marble (`#E9E6DF`) on `PASS` labels and the `doctor`
-header; and muted (`#8B8B93`) on `WARN`, `UNVERIFIED`, `DETAILS` / `EXPLAIN`
-hints, `nesting` labels, `base` summary lines, `doctor` labels, and `note:`
-lines. Stripping ANSI SGR sequences always produces the exact plain text output.
+Text output uses the shared Marble and Ember v3.2 palette from `pickforge-cli-ui`
+when writing to an interactive terminal: ember (`#FF7A1A`) on `FAIL` labels,
+over-limit `explain` verdicts, and `error:` prefixes; marble (`#E9E6DF`) on `PASS`
+labels and the `doctor` header; and muted (`#8B8B93`) on `WARN`, `UNVERIFIED`,
+`DETAILS` / `EXPLAIN` hints, `nesting` labels, `base` summary lines, `doctor`
+labels, and `note:` lines. Stripping ANSI SGR sequences always produces the exact
+plain text output.
+
+On the first interactive opening of `talanton` (excluding `--help`, `--version`,
+the `pickcheck` alias, hooks, JSON/SARIF output, and CI/non-TTY runs), `talanton`
+prints the adaptive Lasca signature once to stderr and records the marker in the
+app state directory (`~/.pickforge/talanton/` or `XDG_STATE_HOME/pickforge/talanton/`,
+respecting `TALANTON_HOME`). Repeat runs stay compact. The standalone POSIX sh
+and PowerShell installers use the matching `pickforge-cli-ui` signature and factual
+stages only on interactive terminals outside CI.
 
 `--color` accepts `auto` (default), `always`, and `never`:
 
@@ -832,7 +841,13 @@ UNVERIFIED src/Foo.zig  no grammar for .zig
   violations, and unverified files; lists failing paths before unverified paths;
   caps the combined list at 20 paths; reports the omitted count; and ends with a
   scoped `DETAILS` command, which repeats `--base <ref>` when given. Clean output
-  is empty and never prints `PASS`:
+  is empty and never prints `PASS`.
+  When stdout is an interactive terminal, the first failing file row expands
+  immediately to its first failing violation (`FAIL <file>:<line> <fn>  <metric> <value> > <limit>`,
+  with `(+N more in file)` when the first file has additional violations, never
+  duplicating the path) and appends `EXPLAIN talanton explain <file>:<line>` when
+  that first failure is `cognitive`, while remaining failing files stay one-line
+  summaries. Non-interactive/piped stdout keeps the plain one-line summary format:
 
 ```
 FAIL 2 changed files, 3 functions, 4 violations

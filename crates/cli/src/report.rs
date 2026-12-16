@@ -7,9 +7,10 @@ use crate::{Scope, style::Palette};
 const SUMMARY_PATH_LIMIT: usize = 20;
 
 #[derive(Default)]
-struct FileFailures {
+struct FileFailures<'a> {
     functions: BTreeSet<(usize, String)>,
     violations: usize,
+    first: Option<&'a Violation>,
 }
 
 pub(crate) fn detailed_for(
@@ -48,14 +49,15 @@ pub(crate) fn detailed_for(
 }
 
 pub(crate) fn summary_for(result: &ScanResult, scope: Scope<'_>, program: &str) -> String {
-    summary_styled(result, scope, program, Palette::PLAIN)
+    summary_for_stream(result, scope, program, Palette::PLAIN, false)
 }
 
-pub(crate) fn summary_styled(
+pub(crate) fn summary_for_stream(
     result: &ScanResult,
     scope: Scope<'_>,
     program: &str,
     palette: Palette,
+    interactive: bool,
 ) -> String {
     let changed = scope.is_diff();
     let (failing, warned): (Vec<&Violation>, Vec<&Violation>) =
@@ -74,7 +76,7 @@ pub(crate) fn summary_styled(
     }
     output.extend(total_line("WARN", &warnings, changed, palette));
 
-    let rows = file_rows("FAIL", &failures, palette)
+    let rows = file_rows("FAIL", &failures, palette, interactive)
         .chain(result.unverified.iter().map(|item| {
             format!(
                 "{} {}  {}",
@@ -83,7 +85,7 @@ pub(crate) fn summary_styled(
                 item.reason
             )
         }))
-        .chain(file_rows("WARN", &warnings, palette))
+        .chain(file_rows("WARN", &warnings, palette, false))
         .collect::<Vec<_>>();
     let total = rows.len();
     output.extend(rows.into_iter().take(SUMMARY_PATH_LIMIT));
@@ -92,6 +94,15 @@ pub(crate) fn summary_styled(
     }
     if total > 0 {
         output.push(palette.muted(&details_hint(scope, program)));
+        if interactive
+            && failures
+                .values()
+                .next()
+                .and_then(|group| group.first)
+                .is_some_and(|item| item.metric == Metric::Cognitive.name())
+        {
+            output.push(palette.muted(&format!("EXPLAIN {program} explain <file>:<line>")));
+        }
     }
     lines(output)
 }
@@ -130,7 +141,7 @@ fn baseline_suffix(item: &Violation) -> String {
     }
 }
 
-type FileGroups<'a> = BTreeMap<&'a std::path::Path, FileFailures>;
+type FileGroups<'a> = BTreeMap<&'a std::path::Path, FileFailures<'a>>;
 
 fn total_line(
     label: &str,
@@ -158,10 +169,17 @@ fn total_line(
 
 fn file_rows<'a>(
     label: &'a str,
-    groups: &'a FileGroups<'_>,
+    groups: &'a FileGroups<'a>,
     palette: Palette,
+    expand_first: bool,
 ) -> impl Iterator<Item = String> + 'a {
-    groups.iter().map(move |(file, group)| {
+    groups.iter().enumerate().map(move |(index, (file, group))| {
+        if expand_first
+            && index == 0
+            && let Some(first) = group.first
+        {
+            return first_failure_row(label, first, group.violations, palette);
+        }
         format!(
             "{} {}  {} {}, {} {}",
             palette.label(label),
@@ -174,7 +192,34 @@ fn file_rows<'a>(
     })
 }
 
-fn group_failures(violations: Vec<&Violation>) -> FileGroups<'_> {
+fn first_failure_row(
+    label: &str,
+    item: &Violation,
+    total_in_file: usize,
+    palette: Palette,
+) -> String {
+    let base = format!(
+        "{} {}:{} {}  {} {} > {}{}",
+        palette.label(label),
+        item.file.display(),
+        item.line,
+        item.function,
+        item.metric,
+        item.value,
+        item.limit,
+        baseline_suffix(item)
+    );
+    if total_in_file > 1 {
+        format!(
+            "{base}  {}",
+            palette.muted(&format!("(+{} more in file)", total_in_file - 1))
+        )
+    } else {
+        base
+    }
+}
+
+fn group_failures<'a>(violations: Vec<&'a Violation>) -> FileGroups<'a> {
     let mut files = BTreeMap::new();
     for item in violations {
         let failure = files
@@ -182,6 +227,9 @@ fn group_failures(violations: Vec<&Violation>) -> FileGroups<'_> {
             .or_insert_with(FileFailures::default);
         failure.functions.insert((item.line, item.function.clone()));
         failure.violations += 1;
+        if failure.first.is_none() {
+            failure.first = Some(item);
+        }
     }
     files
 }
@@ -341,5 +389,90 @@ mod tests {
                 "note: UNVERIFIED src/19.kt  no grammar for .kt\nnote: ... 2 more files\n"
             )
         );
+    }
+
+    #[test]
+    fn interactive_summary_shows_first_violation_inline_without_duplicating_path() {
+        let mut single = ScanResult::default();
+        single.violations.push(Violation {
+            file: PathBuf::from("src/auth.ts"),
+            line: 42,
+            function: "authenticate".to_owned(),
+            metric: "cognitive".to_owned(),
+            value: 18,
+            limit: 15,
+            baseline: None,
+        });
+        let out_single = summary_for_stream(&single, Scope::Changed, "talanton", Palette::PLAIN, true);
+        assert!(out_single.starts_with("FAIL 1 changed file, 1 function, 1 violation\n"));
+        assert!(out_single.contains("FAIL src/auth.ts:42 authenticate  cognitive 18 > 15\n"));
+        assert_eq!(out_single.matches("src/auth.ts").count(), 1);
+        assert!(out_single.contains("DETAILS talanton check --changed --verbose <file>\n"));
+        assert!(out_single.contains("EXPLAIN talanton explain <file>:<line>\n"));
+
+        // Several violations in first file + second failing file: total counts all violations,
+        // first file path appears once, second file is summarized on one line.
+        let mut multi = single;
+        multi.violations.push(Violation {
+            file: PathBuf::from("src/auth.ts"),
+            line: 50,
+            function: "verify".to_owned(),
+            metric: "depth".to_owned(),
+            value: 5,
+            limit: 4,
+            baseline: None,
+        });
+        multi.violations.push(Violation {
+            file: PathBuf::from("src/order.ts"),
+            line: 12,
+            function: "checkout".to_owned(),
+            metric: "lines".to_owned(),
+            value: 120,
+            limit: 100,
+            baseline: None,
+        });
+        let out_multi = summary_for_stream(&multi, Scope::Changed, "talanton", Palette::PLAIN, true);
+        assert!(out_multi.starts_with("FAIL 2 changed files, 3 functions, 3 violations\n"));
+        assert!(
+            out_multi.contains("FAIL src/auth.ts:42 authenticate  cognitive 18 > 15  (+1 more in file)\n")
+        );
+        assert_eq!(out_multi.matches("src/auth.ts").count(), 1);
+        assert!(out_multi.contains("FAIL src/order.ts  1 function, 1 violation\n"));
+
+        // Clean result stays silent in interactive mode too.
+        assert!(
+            summary_for_stream(
+                &ScanResult::default(),
+                Scope::Changed,
+                "talanton",
+                Palette::PLAIN,
+                true
+            )
+            .is_empty()
+        );
+
+        // Same-line violations keep the first encountered violation in report order.
+        let mut same_line = ScanResult::default();
+        same_line.violations.push(Violation {
+            file: PathBuf::from("src/a.ts"),
+            line: 10,
+            function: "zeta".to_owned(),
+            metric: "complexity".to_owned(),
+            value: 20,
+            limit: 15,
+            baseline: None,
+        });
+        same_line.violations.push(Violation {
+            file: PathBuf::from("src/a.ts"),
+            line: 10,
+            function: "alpha".to_owned(),
+            metric: "depth".to_owned(),
+            value: 6,
+            limit: 4,
+            baseline: None,
+        });
+        let out_same =
+            summary_for_stream(&same_line, Scope::Changed, "talanton", Palette::PLAIN, true);
+        assert!(out_same.contains("FAIL src/a.ts:10 zeta  complexity 20 > 15  (+1 more in file)\n"));
     }
 }

@@ -278,6 +278,7 @@ pub fn main_for(program: &'static str) -> ExitCode {
 }
 
 fn run(cli: Cli, program: &'static str, structured: bool) -> Result<u8> {
+    maybe_show_first_launch(program, &cli.command, cli.color, structured);
     let (stdout_palette, stderr_palette) = if structured {
         (style::Palette::PLAIN, style::Palette::PLAIN)
     } else {
@@ -410,7 +411,13 @@ fn run_check(args: &CheckArgs<'_>) -> Result<u8> {
                 eprintln!("{}", args.stderr_palette.muted(&format!("note: {note}")));
             }
             let output = if args.summary || (args.scope.is_diff() && !args.verbose) {
-                report::summary_styled(&result, args.scope, args.program, args.stdout_palette)
+                report::summary_for_stream(
+                    &result,
+                    args.scope,
+                    args.program,
+                    args.stdout_palette,
+                    io::stdout().is_terminal(),
+                )
             } else {
                 report::detailed_for(&result, args.scope, args.program, args.stdout_palette)
             };
@@ -432,6 +439,48 @@ fn run_check(args: &CheckArgs<'_>) -> Result<u8> {
     Ok(u8::from(
         result.violations.iter().any(|item| args.scope.fails(item)),
     ))
+}
+
+fn maybe_show_first_launch(
+    program: &str,
+    command: &Command,
+    color: style::ColorChoice,
+    structured: bool,
+) {
+    if structured || program != "talanton" {
+        return;
+    }
+    let interactive_cmd = matches!(
+        command,
+        Command::Check { .. }
+            | Command::Explain { .. }
+            | Command::Tests { .. }
+            | Command::Doctor { .. }
+            | Command::Init
+            | Command::Setup(_)
+            | Command::Update { .. }
+    );
+    if !interactive_cmd {
+        return;
+    }
+    let term_env = pickforge_cli_ui::TerminalEnv::detect_stderr(color.to_shared());
+    let state_override = hooks::state_dir().ok().filter(|path| path.is_absolute());
+    if pickforge_cli_ui::should_show_first_launch(
+        pickforge_cli_ui::Product::Talanton,
+        pickforge_cli_ui::InvocationKind::InteractiveCommand,
+        term_env,
+        state_override.as_deref(),
+    ) {
+        let sig = pickforge_cli_ui::render_signature(
+            pickforge_cli_ui::Product::Talanton,
+            None,
+            term_env,
+            0,
+        );
+        if !sig.is_empty() {
+            eprintln!("{sig}");
+        }
+    }
 }
 
 fn parse_fail_on(value: &str) -> Result<Vec<Status>> {
