@@ -16,7 +16,7 @@ dirs = "=6.0.0"
 globset = "=0.4.20"
 ignore = "=0.4.33"
 minisign-verify = "=0.3.0"
-pickforge-cli-ui = { git = "https://github.com/pickforge/pickforge-platform.git", rev = "1aadac311f2bca67fd53258e76b426d42ef263f4" }
+pickforge-cli-ui = { git = "https://github.com/pickforge/pickforge-platform.git", rev = "fe53381bc86fc19d86f272f89c06780389010d79" }
 semver = "=1.0.28"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
