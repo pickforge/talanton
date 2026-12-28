@@ -6,7 +6,7 @@ The order matters. When two conflict, the first one wins.
 
 ## 1. A failure of the gate never traps the agent
 
-Choose finishing with a visible warning over blocking on our own error. An agent that cannot stop costs more than one missed check.
+Choose finishing with a visible warning over blocking on our own error. An agent that cannot stop costs more than one missed check. When session state fails, the check against `HEAD` still runs and can block, up to the retry cap.
 Evidence: "State failures" in [Hook sessions](spec.md#hook-sessions), and the `hook.max_blocks` loop guard.
 Enforced by: `crates/cli/tests/session.rs`
 
