@@ -1,4 +1,4 @@
-//! Marble and Ember (brand v3.3) terminal styling backed by `pickforge-cli-ui`.
+//! Marble and Ember (brand v3.6) terminal styling backed by `pickforge-cli-ui`.
 //!
 //! Under the default `--color auto`, styling applies only to interactive TTY
 //! text output (non-TTY streams, `TERM=dumb`, and `NO_COLOR` stay plain).
