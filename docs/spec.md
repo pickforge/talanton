@@ -746,7 +746,7 @@ talanton --version
 
 ### Terminal styling (`--color`)
 
-Text output uses the shared Marble and Ember v3.3 palette from `pickforge-cli-ui`
+Text output uses the shared Marble and Ember v3.6 palette from `pickforge-cli-ui`
 when writing to an interactive terminal: ember (`#FF7A1A`) on `FAIL` labels,
 over-limit `explain` verdicts, and `error:` prefixes; marble (`#E9E6DF`) on `PASS`
 labels and the `doctor` header; and muted (`#BDB6B1`) on `WARN`, `UNVERIFIED`,
@@ -1917,6 +1917,11 @@ osv-scanner jobs; `Swatinem/rust-cache@v2` in every workflow including release;
 `cargo-dist` release workflow producing linux-x86_64, linux-aarch64,
 macos-aarch64, macos-x86_64, windows-x86_64 archives with checksums. The binary
 gates itself: CI runs `cargo run -- check crates` and fails on violations.
+
+The `design` CI job runs `scripts/design-check.sh`, the shared Pickforge design checker, at
+the revision pinned in `design-system.json`. Any drift in
+`crates/` fails, on every trigger. Keep that revision equal to
+the `pickforge-cli-ui` revision in `Cargo.toml`.
 
 The `gitleaks` CI job scopes its scan by trigger so a finding on an unrelated
 branch never fails other pull requests: on `pull_request` it scans only
