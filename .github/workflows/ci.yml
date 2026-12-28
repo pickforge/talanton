@@ -50,6 +50,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked --all-targets
 
+  design:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # An empty base counts all drift as new, so every trigger checks the whole tree.
+      - run: sh scripts/design-check.sh --base-dir "$(mktemp -d)"
+
   gitleaks:
     runs-on: ubuntu-24.04
     steps:
