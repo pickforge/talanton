@@ -11,7 +11,7 @@ Principles say how to choose. This file says whether it worked. Update a baselin
 | Robustness | No input aborts or hangs the process | `fuzz` CI job and `crates/core/tests/robustness.rs` | Both pass. One known abort is open: [#66](https://github.com/pickforge/talanton/issues/66) | 0 known aborts | Files too deep to measure stay `UNVERIFIED` |
 | Hook speed | The agent does not notice the gate | `Stop` hook, p95 of 30 runs | 21 ms with 1 changed file, 28 ms with 10, 92 ms with 50 | at most 100 ms with 50 | Same report as a full run |
 | Install and update | A failed update leaves a working command | Tests on Linux x64 and arm64, macOS and Windows in CI | All four pass their tests | All four pass | No change without a request |
-| Design system | Terminal output looks like the rest of the studio | `design-check.sh` from pickforge-platform | 1 finding: an old `pickforge-cli-ui` revision. The check does not read the `.sh` and `.ps1` installers, and it misses that `FAIL` uses ember where the system reserves red for errors | 0 findings | Exceptions carry a reason |
+| Design system | Terminal output looks like the rest of the studio | `design-check.sh` from pickforge-platform | 1 finding: an old `pickforge-cli-ui` revision. It does not see ANSI color codes, the `.sh` and `.ps1` installers, or that `FAIL` uses ember where the system reserves red for errors | 0 findings | Exceptions carry a reason |
 
 ## Conditions
 
