@@ -28,7 +28,7 @@ pub struct BudgetSize {
 impl BudgetSize {
     /// `test_lines / source_lines`, or `None` without source lines.
     pub fn ratio(&self) -> Option<f64> {
-        (self.source_lines > 0).then(|| self.test_lines as f64 / self.source_lines as f64)
+        (self.source_lines > 0).then_some(self.test_lines as f64 / self.source_lines as f64)
     }
 
     /// Whether the ratio is strictly above `max_ratio`. Without source lines,
