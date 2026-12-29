@@ -54,8 +54,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # An empty base counts all drift as new, so every trigger checks the whole tree.
-      - run: sh scripts/design-check.sh --base-dir "$(mktemp -d)"
+        with:
+          fetch-depth: 0
+      # A pull request fails on new drift and on a looser design-system.json. Only the owner merges
+      # the second one, so a push accepts it.
+      - run: sh scripts/design-check.sh --base "$BASE" $ACCEPTED
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD' }}
+          ACCEPTED: ${{ github.event_name != 'pull_request' && '--accepted' || '' }}
 
   gitleaks:
     runs-on: ubuntu-24.04
